@@ -1,5 +1,6 @@
 const vscode = require('vscode');
 const https = require('https');
+const formatter = require('./formatter');
 
 // ============================================================
 // آدرس‌های سرور
@@ -36,7 +37,7 @@ function httpsPost(url, bodyStr, extraHeaders) {
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
         'Content-Length': Buffer.byteLength(bodyStr, 'utf8'),
-        'User-Agent': 'GMO-VSCode-Extension/0.2.1',
+        'User-Agent': 'GMO-VSCode-Extension/1.1.0',
         Accept: '*/*',
         Connection: 'close',
       },
@@ -110,6 +111,64 @@ async function getStoredToken(context) {
 async function clearToken(context) {
   await context.secrets.delete(TOKEN_KEY);
   await context.secrets.delete(PHONE_KEY);
+}
+
+// ============================================================
+// Helper: خواندن تنظیمات قالب‌بندی (با احترام به تنظیمات ادیتور)
+// ============================================================
+function getFormatOptions(document) {
+  const cfg = vscode.workspace.getConfiguration('gmo.format');
+  const editorCfg = vscode.workspace.getConfiguration('editor', document);
+
+  const tabSize = editorCfg.get('tabSize', cfg.get('indentSize', 2));
+  const insertSpaces = editorCfg.get('insertSpaces', !cfg.get('useTabs', false));
+
+  return {
+    indentSize: tabSize,
+    useTabs: !insertSpaces,
+    alignAssignments: cfg.get('alignAssignments', true),
+    alignArrow: cfg.get('alignArrow', true),
+    uppercaseKeywords: cfg.get('uppercaseKeywords', true),
+    addSpaceAroundOperators: cfg.get('addSpaceAroundOperators', true),
+    trimTrailingSpaces: cfg.get('trimTrailingSpaces', true),
+    emptyLineBetweenBlocks: cfg.get('emptyLineBetweenBlocks', true),
+    finalNewline: cfg.get('finalNewline', true),
+  };
+}
+
+// ============================================================
+// Helper: قالب‌بندی خودکار یک ادیتور فعال
+//   - true برگرداند اگر تغییری اعمال شد
+//   - false برگرداند اگر متن از قبل فرمت‌شده بود
+//   - در صورت خطا throw می‌کند
+// ============================================================
+async function formatActiveDocument(editor) {
+  if (!editor || editor.document.languageId !== 'gmo') return false;
+
+  const document = editor.document;
+  const original = document.getText();
+  if (!original.trim()) return false;
+
+  const opts = getFormatOptions(document);
+  const formatted = formatter.formatGmoText(original, opts);
+
+  if (formatted === original) return false;
+
+  const fullRange = new vscode.Range(
+    document.positionAt(0),
+    document.positionAt(original.length)
+  );
+
+  const edit = new vscode.WorkspaceEdit();
+  edit.replace(document.uri, fullRange, formatted);
+
+  const success = await vscode.workspace.applyEdit(edit);
+  if (!success) {
+    throw new Error('اعمال تغییرات قالب‌بندی ممکن نشد.');
+  }
+
+  console.log('[GMO] Auto-format applied before backtest.');
+  return true;
 }
 
 // ============================================================
@@ -187,7 +246,6 @@ async function loginCommand(context) {
 
         vscode.window.showInformationMessage('✅ ورود موفق به GMO');
 
-        // بروزرسانی status bar
         await updateStatusBar(context);
       } catch (err) {
         console.error('[GMO] Login error:', err.message);
@@ -242,6 +300,21 @@ function activate(context) {
   context.subscriptions.push(statusBarItem);
   updateStatusBar(context);
 
+  // ===== ثبت فرمت‌کننده (DocumentFormattingEditProvider) =====
+  formatter.registerFormatter(context);
+
+  // ===== دستور Format دستی =====
+  context.subscriptions.push(
+    vscode.commands.registerCommand('gmo.formatDocument', async function () {
+      const editor = vscode.window.activeTextEditor;
+      if (!editor || editor.document.languageId !== 'gmo') {
+        vscode.window.showWarningMessage('فایل فعال GMO نیست.');
+        return;
+      }
+      await vscode.commands.executeCommand('editor.action.formatDocument');
+    })
+  );
+
   // ===== دستور ورود =====
   context.subscriptions.push(
     vscode.commands.registerCommand('gmo.login', function () {
@@ -290,6 +363,34 @@ function activate(context) {
       }
 
       // ---- چک خالی نبودن ----
+      var rawCode = editor.document.getText();
+      if (!rawCode.trim()) {
+        vscode.window.showWarningMessage('استراتژی خالی است.');
+        return;
+      }
+
+      // ============================================================
+      // ⭐ فرمت خودکار قبل از ارسال به بک‌تست
+      // ============================================================
+      const shouldAutoFormat = vscode.workspace
+        .getConfiguration('gmo.runBacktest')
+        .get('autoFormat', true);
+
+      if (shouldAutoFormat) {
+        try {
+          await formatActiveDocument(editor);
+        } catch (fmtErr) {
+          console.error('[GMO] Auto-format failed:', fmtErr.message);
+          var proceed = await vscode.window.showWarningMessage(
+            'قالب‌بندی خودکار ناموفق بود: ' + fmtErr.message,
+            'ادامه بدون قالب‌بندی',
+            'انصراف'
+          );
+          if (proceed !== 'ادامه بدون قالب‌بندی') return;
+        }
+      }
+
+      // ---- خواندن کد پس از فرمت ----
       var code = editor.document.getText();
       if (!code.trim()) {
         vscode.window.showWarningMessage('استراتژی خالی است.');
@@ -372,7 +473,6 @@ function activate(context) {
           return;
         }
 
-        // ⭐ لاگ دیباگ
         console.log('[GMO] backtest status:', result.backtestStatus);
         console.log('[GMO] backtest length:', result.backtestText.length);
         console.log(
@@ -423,7 +523,6 @@ function activate(context) {
 // Webview — نمایش نتیجه
 // ============================================================
 function showResultPanel(context, backtestText, parserText) {
-  // ⭐ محافظت در برابر undefined یا خالی
   backtestText = backtestText && backtestText.trim() ? backtestText : '';
   parserText = parserText && parserText.trim() ? parserText : '';
 
@@ -434,7 +533,6 @@ function showResultPanel(context, backtestText, parserText) {
     { enableScripts: false }
   );
 
-  // ⭐ اگر یکی از بخش‌ها خالی بود، اصلاً نمایش نده
   var backtestSection = backtestText
     ? `<h2>📊 گزارش شبیه‌سازی</h2>
            <div class="section">${backtestText}</div>`
@@ -444,7 +542,7 @@ function showResultPanel(context, backtestText, parserText) {
   var parserSection = parserText
     ? `<h2>🧠 تفسیر کد استراتژیک</h2>
            <div class="section">${parserText}</div>`
-    : ''; // اگر تفسیر خالی بود، کلاً نمایش نده
+    : '';
 
   panel.webview.html = `<!DOCTYPE html>
 <html dir="rtl" lang="fa">
@@ -500,8 +598,6 @@ function showResultPanel(context, backtestText, parserText) {
     background: #fafbfc;
     border-radius: 10px;
     border: 1px solid #e2e8f0;
-
-    /* ⭐ این دو خط مشکل \\n را حل می‌کنند */
     white-space: pre-wrap;
     word-wrap: break-word;
     overflow-wrap: break-word;
@@ -514,7 +610,6 @@ function showResultPanel(context, backtestText, parserText) {
     padding: 30px 20px;
   }
 
-  /* جدول‌ها — white-space نرمال (نه pre-wrap) */
   .section table {
     width: 100%;
     border-collapse: collapse;
@@ -543,7 +638,6 @@ function showResultPanel(context, backtestText, parserText) {
     background: #f6f8fa;
   }
 
-  /* اگر HTML سرور شامل <pre> بود */
   .section pre {
     background: #f6f8fa;
     padding: 14px;

@@ -11,7 +11,7 @@
         "  CONFIDENCE = FIELD(1)  // درصد اعتماد",
         "  DATETIME   = FIELD(2) + ' ' + FIELD(4)  // تاریخ + ساعت سیگنال",
         "  PRICE      = FIELD(5)  // قیمت",
-        "  GmoML      = FIELD(6)  // پیشنهاد GmoML",
+        "  GMOML      = FIELD(6)  // پیشنهاد Gmo Machine learning",
         "  MARKET     = FIELD(7)  // وضعیت بازار",
         "  FACTOR     = FIELD(8)  // عامل رخداد سیگنال",
         "",
@@ -61,7 +61,7 @@
         "  CONFIDENCE = FIELD(1)  // درصد اعتماد",
         "  DATETIME   = FIELD(2) + ' ' + FIELD(4)  // تاریخ + ساعت سیگنال",
         "  PRICE      = FIELD(5)  // قیمت",
-        "  GmoML      = FIELD(6)  // پیشنهاد GmoML",
+        "  GMOML      = FIELD(6)  // پیشنهاد GMO Machine learning",
         "  MARKET     = FIELD(7)  // وضعیت بازار",
         "  FACTOR     = FIELD(8)  // عامل رخداد سیگنال"
       ],

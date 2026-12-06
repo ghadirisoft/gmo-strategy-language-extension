@@ -2,7 +2,7 @@
   "name": "gmo-strategy",
   "displayName": "GMO Strategy Language",
   "description": "GMO Strategy language support + simulation execution",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "icon": "icon.png",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {
@@ -17,13 +17,14 @@
   "engines": {
     "vscode": "^1.80.0"
   },
-  "categories": ["Programming Languages", "Snippets"],
+  "categories": ["Programming Languages", "Snippets", "Formatters"],
   "activationEvents": [
     "onLanguage:gmo",
     "onCommand:gmo.runBacktest",
     "onCommand:gmo.login",
     "onCommand:gmo.logout",
-    "onCommand:gmo.debugToken"
+    "onCommand:gmo.debugToken",
+    "onCommand:gmo.formatDocument"
   ],
   "main": "./extension.js",
   "contributes": {
@@ -62,8 +63,8 @@
         "title": "GMO: Logout"
       },
       {
-        "command": "gmo.debugToken",
-        "title": "GMO: Show Token"
+        "command": "gmo.formatDocument",
+        "title": "GMO: Format Document"
       }
     ],
     "menus": {
@@ -72,6 +73,17 @@
           "when": "editorLangId == gmo",
           "command": "gmo.runBacktest",
           "group": "navigation"
+        },
+        {
+          "when": "editorLangId == gmo",
+          "command": "gmo.formatDocument",
+          "group": "1_modification"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "gmo.formatDocument",
+          "when": "editorLangId == gmo"
         }
       ]
     },
@@ -80,6 +92,12 @@
         "command": "gmo.runBacktest",
         "key": "ctrl+shift+b",
         "mac": "cmd+shift+b",
+        "when": "editorLangId == gmo"
+      },
+      {
+        "command": "gmo.formatDocument",
+        "key": "shift+alt+f",
+        "mac": "shift+option+f",
         "when": "editorLangId == gmo"
       }
     ],
@@ -90,6 +108,58 @@
         "path": "./themes/gmo-color-theme.json"
       }
     ],
+    "configuration": {
+      "title": "GMO Strategy",
+      "properties": {
+        "gmo.format.indentSize": {
+          "type": "number",
+          "default": 2,
+          "minimum": 1,
+          "maximum": 8,
+          "description": "تعداد فاصله برای تورفتگی (اگر Use Tabs فعال نباشد)."
+        },
+        "gmo.format.useTabs": {
+          "type": "boolean",
+          "default": false,
+          "description": "استفاده از Tab به‌جای فاصله برای تورفتگی."
+        },
+        "gmo.format.alignAssignments": {
+          "type": "boolean",
+          "default": true,
+          "description": "تراز کردن علامت '=' در بخش PARAMETERS."
+        },
+        "gmo.format.alignArrow": {
+          "type": "boolean",
+          "default": true,
+          "description": "تراز کردن '->' در بخش RULES."
+        },
+        "gmo.format.uppercaseKeywords": {
+          "type": "boolean",
+          "default": true,
+          "description": "تبدیل کلیدواژه‌ها و نام متغیرها به حروف بزرگ."
+        },
+        "gmo.format.addSpaceAroundOperators": {
+          "type": "boolean",
+          "default": true,
+          "description": "قرار دادن فاصله یکنواخت دور عملگرها."
+        },
+        "gmo.format.trimTrailingSpaces": {
+          "type": "boolean",
+          "default": true,
+          "description": "حذف فاصله‌های انتهای خطوط."
+        },
+        "gmo.format.finalNewline": {
+          "type": "boolean",
+          "default": true,
+          "description": "افزودن یک خط خالی در انتهای فایل."
+        },
+        "gmo.runBacktest.autoFormat": {
+          "type": "boolean",
+          "default": true,
+          "description": "قالب‌بندی خودکار استراتژی قبل از ارسال به شبیه‌ساز."
+        }
+      }
+    },
     "configurationDefaults": {
       "editor.tokenColorCustomizations": {
         "textMateRules": [

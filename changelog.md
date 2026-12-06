@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [1.0.1] — 2026-11-05
+## [1.1.0] — [2026-11-02]
 
 ### 🐛 Fixed
 
@@ -15,6 +15,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### ✨ Added
 
+- **Auto-formatting support** for `.gmo` files:
+  - `Shift+Alt+F` / `Shift+Option+F` (macOS) to format manually
+  - Works with VS Code's `editor.formatOnSave`
+  - Aligns `=` in `PARAMETERS` and `->` in `RULES`
+  - Normalizes operator spacing, indentation, and trailing whitespace
+- **New settings** under `gmo.format.*`:
+  - `indentSize`, `useTabs`, `alignAssignments`, `alignArrow`,
+    `uppercaseKeywords`, `addSpaceAroundOperators`,
+    `trimTrailingSpaces`, `finalNewline`
+- **New command**: `GMO: Format Document`
 - **New snippet: `gmo-signal-record`** — Quickly insert the full standard set of signal record fields (`SIGNAL`, `CONFIDENCE`, `DATETIME`, `PRICE`, `GmoML`, `MARKET`, `FACTOR`) with a single Tab trigger. Ideal for bootstrapping the `PARAMETERS:` block of any new strategy.
 
   ```gmo
@@ -30,7 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 🔧 Changed
 
-- Bumped extension version from `1.0.0` → `1.0.1`.
+- Bumped extension version from `1.0.0` → `1.1.0`.
 
 ---
 
