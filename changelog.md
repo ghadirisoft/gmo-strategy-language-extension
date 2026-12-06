@@ -7,6 +7,83 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.1.0] — 2026-12-05
+
+A maintenance and user-experience release focused on two themes: **native VS Code theming for every webview panel**, and **fixing a long-standing limitation of the `NOT` operator in rule conditions**. There are no new commands, settings, or activation events — users can upgrade in place.
+
+### Changed — Webview Theming Overhaul
+
+All three webview panels — **Run Strategy** (`extension.js`), **Backtest** (`strategy/strategy-runner.js`), and **Hub Strategy Details** (`commands/hub-show-details.js`) — have been rewritten to drop their hard-coded colors in favor of VS Code theme variables. The panels now adapt to Light, Dark, and High-Contrast themes automatically and no longer assume a white background.
+
+The full set of CSS variables now used:
+
+| Area | Variables |
+|---|---|
+| Page background & text | `--vscode-editor-background`, `--vscode-editor-foreground`, `--vscode-descriptionForeground` |
+| Links & headings | `--vscode-textLink-foreground`, `--vscode-focusBorder` |
+| Cards & boxes | `--vscode-textBlockQuote-background`, `--vscode-editorWidget-background`, `--vscode-panel-border`, `--vscode-widget-border` |
+| Buttons & highlights | `--vscode-button-background`, `--vscode-button-foreground`, `--vscode-list-hoverBackground`, `--vscode-textCodeBlock-background` |
+| Success / error / warning | `--vscode-testing-iconPassed`, `--vscode-testing-iconFailed`, `--vscode-editorError-foreground`, `--vscode-editorWarning-foreground`, `--vscode-inputValidation-*` |
+| Diff-style blocks | `--vscode-diffEditor-insertedTextBackground`, `--vscode-diffEditor-removedTextBackground`, `--vscode-errorForeground` |
+| Fonts | `--vscode-font-family`, `--vscode-font-size`, `--vscode-editor-font-family`, `--vscode-editor-font-size` |
+
+Every variable carries a hard-coded fallback value (for example `var(--vscode-editor-background, #1e1e1e)`), so the panels keep rendering correctly even under custom themes that do not define every key.
+
+### Changed — Brand Color Preservation
+
+The Hub Strategy Details panel preserves the GMO brand identity through a dedicated `:root` block that defines four custom variables on top of the VS Code theme:
+
+```css
+--gmo-accent: #e8a838;
+--gmo-ok:     var(--vscode-testing-iconPassed, #22a67e);
+--gmo-warn:   var(--vscode-editorWarning-foreground, #e8b82a);
+--gmo-bad:    var(--vscode-editorError-foreground, #dc3545);
+```
+
+Status badges (`good` / `warn` / `bad` / `public` / `private`) and the brand accent line use these variables, so the golden GMO identity stays recognizable while every state color still follows the active theme (e.g. status-ok turns red under a high-contrast error theme instead of staying hardcoded green).
+
+### Changed — Respect User Font Settings
+
+Body text in every panel now uses `var(--vscode-font-family, 'Segoe UI')` / `var(--vscode-font-size, 14px)` and code blocks use `var(--vscode-editor-font-family, Consolas)` / `var(--vscode-editor-font-size, 13px)`. The Yekan, Vazir, Tahoma, and Consolas font stacks remain as fallbacks. As a result, the panels now respect the user's `editor.fontSize` and `editor.fontFamily` settings instead of always rendering at 14 px / 13 px.
+
+### Fixed — `NOT` Operator in Rule Conditions
+
+In 2.0.0, the `NOT` operator could only appear at the **very beginning** of a logical expression (`NOT PIVOTPOINT = 0`). After `AND` or `OR`, `NOT` was not accepted and the parser would reject the rule. In 2.1.0 a new `parseNotExpr` layer was added to the expression evaluator (`strategy/strategy-evaluator.js`), so `NOT` is now legal both at the start and after `AND`/`OR`.
+
+Examples now accepted:
+
+```gmo
+RULES:
+  SIGNAL = GREEN -> BUY(1G)  IF CONFIDENCE >= 40 AND NOT PIVOTPOINT = 0
+  SIGNAL = RED   -> SELL(1G) IF NOT TRADERS = 0 OR NOT PIVOTPOINT = 0
+END
+```
+
+Semantics:
+
+- `NOT` binds only to the **single `comparison` immediately after it** (it does not propagate across `AND`/`OR`).
+- Recursive negation `NOT NOT A` is accepted and double-negates back to `A`.
+- To negate a grouped sub-expression, use parentheses: `NOT (A AND B)`.
+
+The grammar comment at the top of `ExprParser` has been updated to document the new `notExpr` layer:
+
+```
+logical    := notExpr ( ( AND | OR ) notExpr )*
+notExpr    := NOT notExpr | comparison
+```
+
+### Removed — Hard-Coded Content-Security-Policy
+
+The `<meta http-equiv="Content-Security-Policy">` tag that previously locked the Run Strategy and Backtest panels to `style-src` / `font-src` from `https://www.ghadirinews.ir` has been removed. The panels now render entirely from local CSS and the bundled Yekan/Vazir/Segoe UI/Consolas fallback fonts, with no dependency on the remote host.
+
+### Notes — Compatibility
+
+- No new `activationEvents`, `commands`, `menus`, `keybindings`, `configuration`, or `configurationDefaults` were added to `package.json` — only the version number was bumped from `2.0.0` to `2.1.0`.
+- This release is a **drop-in upgrade** for end users. No new settings need to be configured; existing strategies, Hub sessions, and stored tokens continue to work unchanged.
+- The `User-Agent` string for outbound HTTPS requests remains `GMO-VSCode-Extension/2.0.0` in this release and will be updated in a future minor release.
+
+---
+
 ## [2.0.0] — 2026-11-22
 
 A major release that turns the extension from a syntax + backtest tool into a complete language workbench with cloud sync and local strategy execution.

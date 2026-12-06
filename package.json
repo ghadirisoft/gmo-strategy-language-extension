@@ -2,7 +2,7 @@
   "name": "gmo-strategy",
   "displayName": "GMO Strategy Language",
   "description": "GMO Strategy language support (Strategy Hub + simulation execution)",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "icon": "icon.png",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {
