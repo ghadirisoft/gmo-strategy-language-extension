@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write   # برای هر دو Trusted Publishing ضروری است
+      id-token: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -18,7 +18,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Install dependencies
         run: npm ci
@@ -27,7 +27,7 @@ jobs:
         run: npx @vscode/vsce package
 
       - name: Publish to Open VSX
-        run: npx ovsx publish --trusted-publishing
+        run: npx ovsx@1.4.0 publish --trusted-publishing
 
       - name: Publish to VS Code Marketplace
         run: npx @vscode/vsce publish --oidc
