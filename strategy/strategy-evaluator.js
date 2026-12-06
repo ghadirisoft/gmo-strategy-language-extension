@@ -391,6 +391,13 @@ function evalAst(ast, context) {
       }
       // منفی عددی
       const v = evalAst(ast.operand, context);
+      // حالت خاص: منفی یک literal واحد زمانی مثل -12H
+      // (توکنایزر -12H را به‌صورت unary '-' + time-offset '12H' تجزیه می‌کند).
+      // در این حالت باید یک رشته‌ی '-12H' برگردانیم تا در parseTimeOffsetToMs
+      // به‌درستی به یک offset منفی تبدیل شود.
+      if (typeof v === 'string' && ast.operand && ast.operand.isTimeOffset) {
+        return '-' + v;
+      }
       const n = toNumber(v);
       if (n === null) throw new Error(`عملگر منفی روی غیرعدد: ${v}`);
       return -n;
@@ -421,6 +428,25 @@ function evalAst(ast, context) {
             case '<=': return ln <= rn;
             case '=': return ln === rn;
             case '<>': return ln !== rn;
+          }
+        }
+
+        // مقایسه‌ی تاریخ-زمان: اگر یکی از طرفین یک رشته‌ی تاریخ-زمان
+        // و طرف دیگر یک timestamp (میلی‌ثانیه) باشد، هر دو را به
+        // timestamp تبدیل می‌کنیم و به‌صورت عددی مقایسه می‌کنیم.
+        // این حالت معمولاً برای DATETIME < LAST_DATETIME(BLUE, 34H)
+        // پیش می‌آید: DATETIME رشته‌ای مثل '2026/12/05 09:45:39' و
+        // LAST_DATETIME عدد timestamp است.
+        const ldt = parseDateTimeValue(l);
+        const rdt = parseDateTimeValue(r);
+        if (ldt !== null && rdt !== null) {
+          switch (ast.op) {
+            case '>': return ldt > rdt;
+            case '<': return ldt < rdt;
+            case '>=': return ldt >= rdt;
+            case '<=': return ldt <= rdt;
+            case '=': return ldt === rdt;
+            case '<>': return ldt !== rdt;
           }
         }
 
@@ -529,10 +555,17 @@ function evalAst(ast, context) {
       const val = fr.get(cacheKey);
       if (val === null || val === undefined) return null;
 
-      // LAST_DATETIME یک مقدار تاریخ-زمان است؛ برای مقایسه‌ی >= با DATETIME،
-      // هر دو را به timestamp تبدیل می‌کنیم.
+      // LAST_DATETIME یک مقدار تاریخ-زمان است؛ مطابق مرجع زبان GMO،
+      // value (مثل 34H) باید به آن اضافه (یا از آن کم) شود و سپس نتیجه
+      // به timestamp تبدیل می‌شود. سرور تنها تاریخ آخرین سیگنال را
+      // برمی‌گرداند و اعمال offset بر عهدهٔ کلاینت است.
       if (name === 'LAST_DATETIME') {
-        return parseDateTimeValue(val);
+        const baseTs = parseDateTimeValue(val);
+        if (baseTs === null) return null;
+        // argValues[1] برای LAST_DATETIME یک رشته offset مثل "34H" است.
+        const offsetStr = argValues.length >= 2 ? argValues[1] : null;
+        const offsetMs = parseTimeOffsetToMs(offsetStr);
+        return baseTs + offsetMs;
       }
 
       // بقیه توابع عددی هستند.
@@ -602,6 +635,12 @@ function toNumber(v) {
  * @returns {number|null}
  */
 function parseDateTimeValue(text) {
+  // اگر از قبل یک timestamp عددی است (مثل خروجی evalAst برای
+  // LAST_DATETIME)، آن را مستقیماً قبول کن.
+  if (typeof text === 'number') {
+    return isNaN(text) ? null : text;
+  }
+  if (text instanceof Date) return text.getTime();
   if (typeof text !== 'string') return null;
   const s = text.trim();
   if (!s) return null;
@@ -620,6 +659,52 @@ function parseDateTimeValue(text) {
   const dt = new Date(year, month - 1, day, hour, minute, second);
   if (isNaN(dt.getTime())) return null;
   return dt.getTime();
+}
+
+/**
+ * یک offset زمانی به فرمت GMO (مثل "34H", "-12H", "90M", "3D") را به
+ * میلی‌ثانیه تبدیل می‌کند.
+ *
+ * واحدها مطابق مرجع زبان GMO Strategy Language:
+ *   M = دقیقه، H = ساعت، D = روز
+ *
+ * @param {string} offset مثل "34H" یا "-12H" یا "90M" یا "3D"
+ * @returns {number} میلی‌ثانیه (مثبت یا منفی)
+ */
+function parseTimeOffsetToMs(offset) {
+  if (typeof offset !== 'string') return 0;
+  const m = offset.trim().match(/^(-?\d+(?:\.\d+)?)([MHD])$/i);
+  if (!m) return 0;
+  const amount = parseFloat(m[1]);
+  const unit = m[2].toUpperCase();
+  const MINUTE_MS = 60 * 1000;
+  const HOUR_MS = 60 * MINUTE_MS;
+  const DAY_MS = 24 * HOUR_MS;
+  if (unit === 'M') return amount * MINUTE_MS;
+  if (unit === 'H') return amount * HOUR_MS;
+  if (unit === 'D') return amount * DAY_MS;
+  return 0;
+}
+
+/**
+ * یک timestamp را قالب‌بندی می‌کند به همان فرمتی که LAST_DATETIME از سرور
+ * می‌آید: YYYY/MM/DD HH:MM:SS
+ *
+ * @param {number} ts
+ * @returns {string}
+ */
+function formatDateTime(ts) {
+  if (typeof ts !== 'number' || isNaN(ts)) return 'null';
+  const dt = new Date(ts);
+  const pad = (n) => String(n).padStart(2, '0');
+  return (
+    dt.getFullYear() + '/' +
+    pad(dt.getMonth() + 1) + '/' +
+    pad(dt.getDate()) + ' ' +
+    pad(dt.getHours()) + ':' +
+    pad(dt.getMinutes()) + ':' +
+    pad(dt.getSeconds())
+  );
 }
 
 // ============================================================
@@ -716,10 +801,114 @@ function astToDisplayString(ast, context) {
       }
 
       if (fr && fr.has(cacheKey)) {
-        return formatValue(fr.get(cacheKey));
+        const raw = fr.get(cacheKey);
+        // برای LAST_DATETIME، مقدار نمایشی باید با offset اعمال‌شده باشد
+        // (مطابق رفتار evalAst). در غیر این صورت، کاربر در پنل نتیجه
+        // تاریخ خام سرور را می‌بیند در حالی که مقایسه با تاریخ offset‌دار
+        // انجام شده — این ناسازگاری گیج‌کننده است.
+        if (name === 'LAST_DATETIME') {
+          const baseTs = parseDateTimeValue(raw);
+          if (baseTs !== null) {
+            const offsetStr = argValues.length >= 2 ? argValues[1] : null;
+            const offsetMs = parseTimeOffsetToMs(offsetStr);
+            return formatDateTime(baseTs + offsetMs);
+          }
+        }
+        return formatValue(raw);
       }
       // اگر مقدارش را نداشتیم، همان عبارت اصلی را نشان بده
       return `${ast.name}(${ast.args.map((a) => astToDisplayString(a, context)).join(', ')})`;
+    }
+
+    default:
+      return '';
+  }
+}
+
+/**
+ * تبدیل AST به نمایش «منطقی» — یعنی به‌جای جایگزینی مقادیر،
+ * نتیجه‌ی بولین هر زیرعبارت را نشان می‌دهد (TRUE/FALSE).
+ *
+ * مثال:
+ *   CONFIDENCE >= 40 AND PIVOTPOINT > 0 AND (PRICE > AVG_PRICE(GREEN, 4) * 1.005 OR ...)
+ * با context مناسب می‌شود:
+ *   TRUE AND FALSE AND TRUE OR TRUE
+ *
+ * قواعد:
+ *   - AND/OR: طرفین را بازگشتی به TRUE/FALSE تبدیل می‌کند.
+ *   - مقایسه‌ها (>, <, >=, <=, =, <>): نتیجه‌ی TRUE/FALSE آن مقایسه را برمی‌گرداند.
+ *   - عملگرهای حسابی (*, +, -, /): مقدار نمایش همانند astToDisplayString را برمی‌گرداند
+ *     (چون معمولاً داخل یک مقایسه هستند؛ مثل AVG_PRICE(GREEN, 4) * 1.005).
+ *   - NOT: نتیجه‌ی TRUE/FALSE را برمی‌گرداند.
+ *   - متغیرها و توابع: اگر به بولین ارزیابی شوند TRUE/FALSE، در غیر این صورت
+ *     همان مقدار نمایش را برمی‌گردانند.
+ *
+ * @param {object} ast
+ * @param {Map<string, any>} context
+ * @returns {string}
+ */
+function astToBoolDisplay(ast, context) {
+  if (!ast) return '';
+
+  switch (ast.kind) {
+    case 'num':
+    case 'str':
+      return astToDisplayString(ast, context);
+
+    case 'var': {
+      // اگر متغیر به یک بولین ارزیابی می‌شود، TRUE/FALSE برگردان.
+      try {
+        const v = evalAst(ast, context);
+        if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
+      } catch (e) { /* ignore */ }
+      return astToDisplayString(ast, context);
+    }
+
+    case 'unary': {
+      if (ast.op === 'NOT') {
+        // نتیجه‌ی NOT یک بولین است — TRUE/FALSE برگردان.
+        try {
+          const v = evalAst(ast, context);
+          if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
+        } catch (e) { /* ignore */ }
+        // در صورت خطا، حداقل شکل کلی را نشان بده.
+        return 'NOT ' + astToBoolDisplay(ast.operand, context);
+      }
+      // منفی عددی — مقدار نمایش.
+      return astToDisplayString(ast, context);
+    }
+
+    case 'binop': {
+      // AND/OR منطقی: هر طرف را به TRUE/FALSE تبدیل کن.
+      if (ast.op === 'AND' || ast.op === 'OR') {
+        const l = astToBoolDisplay(ast.left, context);
+        const r = astToBoolDisplay(ast.right, context);
+        return `${l} ${ast.op} ${r}`;
+      }
+
+      // مقایسه‌های منطقی: نتیجه‌ی TRUE/FALSE کل مقایسه را برگردان.
+      if (['>', '<', '>=', '<=', '=', '<>'].includes(ast.op)) {
+        try {
+          const v = evalAst(ast, context);
+          if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
+        } catch (e) { /* ignore */ }
+        // در صورت خطا، شکل کامل مقایسه را نشان بده.
+        const l = astToDisplayString(ast.left, context);
+        const r = astToDisplayString(ast.right, context);
+        return `${l} ${ast.op} ${r}`;
+      }
+
+      // عملگرهای حسابی: مقدار نمایش کامل (مثلاً 23832700 * 1.005).
+      return astToDisplayString(ast, context);
+    }
+
+    case 'call': {
+      // توابع آماری معمولاً عدد برمی‌گردانند؛ اگر بولین برگرداند، TRUE/FALSE.
+      try {
+        const v = evalAst(ast, context);
+        if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
+      } catch (e) { /* ignore */ }
+      return astToDisplayString(ast, context);
     }
 
     default:
@@ -793,6 +982,7 @@ function evaluateRule(code, context) {
     return {
       matched: false,
       evaluatedCode: code,
+      boolDisplay: '',
       error: 'قانون شامل -> نیست',
       signalValue: null,
       conditionResult: null,
@@ -808,6 +998,7 @@ function evaluateRule(code, context) {
     return {
       matched: false,
       evaluatedCode: code,
+      boolDisplay: '',
       error: 'قانون شامل = نیست',
       signalValue: null,
       conditionResult: null,
@@ -823,6 +1014,7 @@ function evaluateRule(code, context) {
     return {
       matched: false,
       evaluatedCode: code,
+      boolDisplay: '',
       error: `متغیر ${varName} تعریف‌نشده`,
       signalValue: null,
       conditionResult: null,
@@ -865,12 +1057,15 @@ function evaluateRule(code, context) {
 
   // شرط IF
   let condDisplay = '';
+  let condBoolDisplay = ''; // نمایش منطقی (TRUE/FALSE) برای هر زیرعبارت شرط
   if (condition) {
     try {
       const condAst = parseExpression(condition);
       condDisplay = astToDisplayString(condAst, context);
+      condBoolDisplay = astToBoolDisplay(condAst, context);
     } catch (e) {
       condDisplay = condition;
+      condBoolDisplay = condition;
     }
   }
 
@@ -878,12 +1073,21 @@ function evaluateRule(code, context) {
     ? `${lhsDisplay} -> ${action} IF ${condDisplay}`
     : `${lhsDisplay} -> ${action}`;
 
+  // نمایش بولی کل قانون:
+  //   <TRUE|FALSE> -> <action>[ IF <TRUE AND FALSE OR ...>]
+  // TRUE/FALSE اول نشان‌دهنده‌ی تطبیق SIGNAL است.
+  const signalBoolDisplay = signalMatched ? 'TRUE' : 'FALSE';
+  const boolDisplay = condBoolDisplay
+    ? `${signalBoolDisplay} -> ${action} IF ${condBoolDisplay}`
+    : `${signalBoolDisplay} -> ${action}`;
+
   // قانون مطابق است اگر SIGNAL هم تطابق داشته باشد و شرط IF (اگر هست) درست باشد.
   const matched = signalMatched && conditionResult;
 
   return {
     matched,
     evaluatedCode,
+    boolDisplay,
     error: conditionError,
     signalValue: expectedStr,
     conditionResult,
@@ -984,6 +1188,7 @@ function evaluateStrategy(parsedDoc, fieldValues, functionResults) {
       result = {
         matched: false,
         evaluatedCode: r.code,
+        boolDisplay: '',
         error: e.message,
         signalValue: null,
         conditionResult: null,
@@ -994,6 +1199,7 @@ function evaluateStrategy(parsedDoc, fieldValues, functionResults) {
     return {
       code: r.code,
       evaluatedCode: result.evaluatedCode,
+      boolDisplay: result.boolDisplay,
       matched: result.matched,
       error: result.error,
       signalValue: result.signalValue,
@@ -1013,12 +1219,15 @@ module.exports = {
   parseExpression,
   evalAst,
   astToDisplayString,
+  astToBoolDisplay,
   evaluateRule,
   evaluateParameterExpression,
   evaluateStrategy,
   toNumber,
   toBoolean,
   parseDateTimeValue,
+  parseTimeOffsetToMs,
+  formatDateTime,
   formatValue,
   formatNum,
 };

@@ -40,7 +40,7 @@ function httpsGet(url) {
       path: u.pathname + u.search,
       method: 'GET',
       headers: {
-        'User-Agent': 'GMO-VSCode-Extension/2.0.0',
+        'User-Agent': 'GMO-VSCode-Extension/2.2.0',
         Accept: 'text/plain, application/json, */*',
         Connection: 'close',
       },
@@ -79,7 +79,7 @@ function httpsPost(url, bodyStr) {
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
         'Content-Length': Buffer.byteLength(bodyStr, 'utf8'),
-        'User-Agent': 'GMO-VSCode-Extension/2.0.0',
+        'User-Agent': 'GMO-VSCode-Extension/2.2.0',
         Accept: 'text/plain, application/json, */*',
         Connection: 'close',
       },
@@ -297,8 +297,16 @@ async function promptFieldValues(indices, context) {
           })[val] || '';
           label = `${val} (${desc})`;
         } else if (idx === 9) {
-          // TRADERS
-          const desc = parseInt(val, 10) > 0 ? 'خریداران' : parseInt(val, 10) < 0 ? 'فروشندگان' : 'خنثی';
+          // TRADERS — تمایل معامله‌گران با نشانگر قدرت
+          const desc = ({
+            '-3': 'فروشندگان - قوی',
+            '-2': 'فروشندگان - متوسط',
+            '-1': 'فروشندگان - محتاط',
+            '0':  'خنثی',
+            '1':  'خریداران - محتاط',
+            '2':  'خریداران - متوسط',
+            '3':  'خریداران - قوی',
+          })[val] || (parseInt(val, 10) > 0 ? 'خریداران' : parseInt(val, 10) < 0 ? 'فروشندگان' : 'خنثی');
           label = `${val} (${desc})`;
         }
         return { label, value: val };
@@ -796,6 +804,25 @@ function showStrategyResultPanel(data) {
     white-space: pre-wrap;
     word-break: break-all;
   }
+  .rule-bool {
+    font-family: var(--vscode-editor-font-family, Consolas), 'Courier New', monospace;
+    font-size: calc(var(--vscode-editor-font-size, 13px) + 0.5px);
+    color: var(--vscode-descriptionForeground, #475569);
+    font-weight: 600;
+    margin-top: 6px;
+    white-space: pre-wrap;
+    word-break: break-all;
+    direction: ltr;
+    text-align: left;
+  }
+  .bool-true {
+    color: var(--vscode-testing-iconPassed, #16a34a);
+    font-weight: 700;
+  }
+  .bool-false {
+    color: var(--vscode-testing-iconFailed, #dc2626);
+    font-weight: 700;
+  }
   .rule-error {
     color: var(--vscode-errorForeground, #b91c1c);
     font-size: 12px;
@@ -938,12 +965,18 @@ function renderRulesList(rules, matchedCount) {
 
     const errorHtml = r.error ? `<div class="rule-error">⚠ ${escapeHtml(r.error)}</div>` : '';
 
+    // خط نمایش بولی (TRUE/FALSE) — فقط وقتی قانون ارزیابی شده و خطا ندارد.
+    const boolHtml = (!r.error && r.boolDisplay)
+      ? `<div class="rule-bool">${colorizeBool(escapeHtml(r.boolDisplay))}</div>`
+      : '';
+
     return `<div class="rule-row ${cls}">
       <div class="rule-icon">${icon}</div>
       <div class="rule-content">
         ${badge}
         <div class="rule-code">#${idx + 1} — ${escapeHtml(r.code)}</div>
         <div class="rule-evaluated">${escapeHtml(r.evaluatedCode)}</div>
+        ${boolHtml}
         ${errorHtml}
       </div>
     </div>`;
@@ -972,6 +1005,18 @@ function escapeHtml(text) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+/**
+ * روی متنِ escape شده، توکن‌های TRUE و FALSE را با span رنگی می‌پوشاند.
+ * ورودی باید قبلاً escape شده باشد تا از injection جلوگیری شود.
+ * @param {string} html
+ * @returns {string}
+ */
+function colorizeBool(html) {
+  return String(html)
+    .replace(/\bTRUE\b/g, '<span class="bool-true">TRUE</span>')
+    .replace(/\bFALSE\b/g, '<span class="bool-false">FALSE</span>');
 }
 
 // ============================================================

@@ -399,7 +399,12 @@ function registerDiagnosticProvider(context) {
       // ۱۰ و ۱۱. پارامتر تعریف‌نشده / تابع ناشناخته در شرط
       // --------------------------------------------------------
       if (conditionText) {
-        const idRe = /[A-Za-z_][A-Za-z0-9_]*/g;
+        // lookbehind منفی (?<![0-9]) از شناسایی حرف واحدِ literal های
+        // time-offset (مثل H در 12H، M در 90M، D در 3D) به‌عنوان پارامتر
+        // تعریف‌نشده جلوگیری می‌کند. در زبان GMO، تنها جایی که یک رقم
+        // بلافاصله قبل از یک حرف می‌آید، پسوند واحد زمانی (M/H/D) در
+        // LAST_DATETIME است.
+        const idRe = /(?<![0-9])[A-Za-z_][A-Za-z0-9_]*/g;
         let im;
         while ((im = idRe.exec(conditionText)) !== null) {
           const id = im[0];

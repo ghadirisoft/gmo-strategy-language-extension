@@ -7,11 +7,103 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [2.1.0] — 2026-12-05
+## 🎉 [2.2.0] — 2026-12-07
+
+A focused release that closes three long-standing bugs in strategy execution and ships three user-experience refinements to the **Run Strategy** flow and field tooltips. The `LAST_DATETIME` function now correctly applies its time offset, the time-offset units `M` / `H` / `D` are no longer misdiagnosed as undefined parameters, and the previously stale `User-Agent` header has been refreshed. On top of these fixes, the strategy-run result panel gained a **boolean-evaluation line** that shows exactly which sub-conditions passed or failed, the `FIELD(9)` (TRADERS) QuickPick now labels each option with its sentiment strength, and the hover tooltips for `FIELD(6)`…`FIELD(10)` have been expanded to include their full value meanings.
+
+### 🐛 Fixed — `LAST_DATETIME` Offset Applied on the Client
+
+In 2.1.0 the Strategy API returned the raw timestamp of the last signal for `source`, but the **offset argument** (`34H`, `-12H`, `90M`, `3D`) was ignored. As a result, rules such as `DATETIME < LAST_DATETIME(RED, 36H)` effectively compared the current signal time against the **raw** last-signal time, not against *last signal + 36 hours* — silently producing wrong match results.
+
+In 2.2.0 the offset is now applied locally inside `strategy/strategy-evaluator.js`:
+
+- `evalAst` — when resolving a `LAST_DATETIME` call, the base timestamp returned by the API is added to `parseTimeOffsetToMs(argValues[1])` before being returned. Negative offsets (e.g. `-12H`) correctly subtract from the base time.
+- `astToDisplayString` — the displayed value of `LAST_DATETIME(...)` now also reflects the offset, so the rule-evaluation panel no longer shows the raw server timestamp next to a comparison that actually used the shifted one.
+- The `parseTimeOffsetToMs` helper handles the full GMO offset grammar: `<number><unit>` where unit is `M` (minutes), `H` (hours), or `D` (days), with an optional leading `-`.
+
+### 🐛 Fixed — Time-Offset Units (`M`, `H`, `D`) Recognized as Values
+
+In 2.1.0 the tokenizer did not have a dedicated token type for time-offset literals, so the suffixes `M`, `H`, and `D` in expressions like `LAST_DATETIME(GREEN, 4H)` were lexed as ordinary identifiers. The diagnostic provider then flagged them as **undefined parameters** and the rule evaluator threw `متغیر تعریف‌نشده: H` (or `M` / `D`), which made any rule that used a `LAST_DATETIME` offset unusable.
+
+In 2.2.0 the tokenizer (`tokenize` in `strategy/strategy-evaluator.js`) gained a new `time-offset` token type that matches the pattern `<digits><M|H|D>`. The parser turns each such token into an AST node `{ kind: 'str', value: '4H', isTimeOffset: true }`, so it is now correctly carried through `evalAst` and `parseTimeOffsetToMs` as the offset value, rather than being looked up as a parameter name. Negative offsets (`-12H`) are also supported: the tokenizer emits a unary `-` followed by the time-offset token, and `evalAst` reconstructs the string `'-12H'` so that `parseTimeOffsetToMs` can parse the sign.
+
+### 🐛 Fixed — Outdated `User-Agent` Warning Resolved
+
+The 2.1.0 changelog shipped with an explicit note saying *"The `User-Agent` string for outbound HTTPS requests remains `GMO-VSCode-Extension/2.0.0` in this release and will be updated in a future minor release."* That deferral is now cleared: every outbound HTTPS request issued by the extension now carries an up-to-date `User-Agent: GMO-VSCode-Extension/2.2.0` header, matching the extension version, so server-side telemetry and access logs reflect the actual release the request originated from. The header was refreshed in all three HTTPS call sites:
+
+- `extension.js` — Backtest API requests (`runBacktest`, `backtest`).
+- `strategy/strategy-runner.js` — Strategy API requests (`runStrategy`, `parser`), covering both the `httpsGet` and `httpsPost` helpers.
+- `hub/hub-client.js` — Hub API requests (login, strategy list, save, refresh, details).
+
+The corresponding deferral note has been removed from this file.
+
+### ➕ Added — Boolean Evaluation Line in Strategy Run Results
+
+When the **Run Strategy** command (`F5`) renders its result panel, each rule previously showed two lines:
+
+1. The original rule code (`#14 — SIGNAL = YELLOW -> SELL(1G) IF ...`)
+2. The evaluated code with values substituted in (`YELLOW = YELLOW -> SELL(1G) IF 42 >= 40 AND 0 > 0 AND ...`)
+
+In 2.2.0 a third line is appended that shows the **boolean outcome of every sub-expression**, so the user can immediately see which part of the condition caused the rule to fail. Example:
+
+```
+TRUE -> SELL(1G) IF TRUE AND FALSE AND TRUE OR TRUE
+```
+
+Implementation:
+
+- A new helper `astToBoolDisplay(ast, context)` in `strategy/strategy-evaluator.js` walks the same AST as the existing `astToDisplayString` but, instead of substituting values, returns `TRUE` / `FALSE` for each sub-expression that yields a boolean:
+  - `AND` / `OR` — each side is recursively converted to its boolean outcome.
+  - Comparison operators (`>`, `<`, `>=`, `<=`, `=`, `<>`) — the overall comparison result is returned as `TRUE` / `FALSE`.
+  - Arithmetic operators (`*`, `+`, `-`, `/`) — the value display is preserved (e.g. `23832700 * 1.005`), since they typically appear inside a comparison rather than as a standalone boolean.
+  - `NOT` — the negated boolean result is returned.
+  - Variables and function calls — if they evaluate to a boolean, `TRUE` / `FALSE` is returned; otherwise the value display is kept.
+- `evaluateRule` now also produces a `boolDisplay` field of the form `<TRUE|FALSE> -> <action>[ IF <bool-expr>]`, where the leading `TRUE` / `FALSE` reflects whether the `SIGNAL = <value>` half matched. This field is propagated through `evaluateStrategy` and surfaced in the result panel.
+- `renderRulesList` in `strategy/strategy-runner.js` renders the new line inside a `.rule-bool` block, with `TRUE` tokens colored green (`.bool-true`) and `FALSE` tokens colored red (`.bool-false`). The coloring is applied after `escapeHtml`, so it is safe from HTML injection via field values.
+
+### 🔧 Changed — TRADERS QuickPick Labels Show Sentiment Strength
+
+In 2.1.0 the `FIELD(9)` (TRADERS) QuickPick grouped every non-zero value under a bare `خریداران` (buyers) or `فروشندگان` (sellers) label, with no indication of how strong the sentiment was. In 2.2.0 each of the seven enum values carries its own label, including the strength tier:
+
+| Value | Old label | New label |
+|---|---|---|
+| `-3` | فروشندگان | فروشندگان - قوی |
+| `-2` | فروشندگان | فروشندگان - متوسط |
+| `-1` | فروشندگان | فروشندگان - محتاط |
+| `0`  | خنثی | خنثی |
+| `1`  | خریداران | خریداران - محتاط |
+| `2`  | خریداران | خریداران - متوسط |
+| `3`  | خریداران | خریداران - قوی |
+
+The previous sign-based fallback is retained in the mapping's default branch, so any future enum value added to `strategy/strategy-fields.js` will still get a sensible label rather than rendering as `undefined`.
+
+### 🔧 Changed — Field Index Hover Tooltips Expanded
+
+The hover tooltips shown when the cursor rests on `FIELD(n)` inside the `PARAMETERS` block (served by `FIELD_INDEX_MEANINGS` in `providers/hover-provider.js`) have been expanded to spell out the meaning of every enum value, instead of only listing the value range. The updated tooltips:
+
+| Field | Old tooltip | New tooltip |
+|---|---|---|
+| `FIELD(6)` | `پیشنهاد GmoML (۰–۴)` | `پیشنهاد GmoML (0 = معامله نکن/1 = خرید کن/2 = فروش کن/3 = خرید محدود/4 = فروش محدود)` |
+| `FIELD(7)` | `رژیم بازار (-1/0/1)` | `وضعیت بازار (0 = خنثی/1 = صعودی/-1 = نزولی)` |
+| `FIELD(8)` | `عامل رخداد سیگنال (0/1/2)` | `عامل رخداد سیگنال (0 = تغییرات آستانه/1 = هشدار زودهنگام/2 = جهش ناگهانی قیمت)` |
+| `FIELD(9)` | multi-line layout with stray `\n` and inconsistent spacing | `وضعیت معامله‌گران (0 = خنثی/1 = خریداران محتاط/2 = خریداران متوسط/3= خریداران قوی/-1 = فروشندگان محتاط/-2 = فروشندگان متوسط/-3 فروشندگان قوی)` |
+| `FIELD(10)` | `فاصله از سطح محوری (-10~-1/0/1~10)` | `فاصله از سطح محوری` |
+
+The previous `FIELD(9)` tooltip used literal `\n` sequences inside the string, which rendered as a multi-line tooltip with awkward spacing; it has been collapsed to a single slash-separated line consistent with the other fields.
+
+### 📝 Notes — Compatibility
+
+- No new `activationEvents`, `commands`, `menus`, `keybindings`, `configuration`, or `configurationDefaults` were added to `package.json` — only the version number was bumped from `2.1.0` to `2.2.0`.
+- This release is a **drop-in upgrade** for end users. No settings need to be reconfigured; existing strategies, Hub sessions, and stored tokens continue to work unchanged.
+- The deferral note about `User-Agent` that appeared in the 2.1.0 changelog has been retired.
+
+---
+
+## 🎉 [2.1.0] — 2026-12-05
 
 A maintenance and user-experience release focused on two themes: **native VS Code theming for every webview panel**, and **fixing a long-standing limitation of the `NOT` operator in rule conditions**. There are no new commands, settings, or activation events — users can upgrade in place.
 
-### Changed — Webview Theming Overhaul
+### 🔧 Changed — Webview Theming Overhaul
 
 All three webview panels — **Run Strategy** (`extension.js`), **Backtest** (`strategy/strategy-runner.js`), and **Hub Strategy Details** (`commands/hub-show-details.js`) — have been rewritten to drop their hard-coded colors in favor of VS Code theme variables. The panels now adapt to Light, Dark, and High-Contrast themes automatically and no longer assume a white background.
 
@@ -29,7 +121,7 @@ The full set of CSS variables now used:
 
 Every variable carries a hard-coded fallback value (for example `var(--vscode-editor-background, #1e1e1e)`), so the panels keep rendering correctly even under custom themes that do not define every key.
 
-### Changed — Brand Color Preservation
+### 🔧 Changed — Brand Color Preservation
 
 The Hub Strategy Details panel preserves the GMO brand identity through a dedicated `:root` block that defines four custom variables on top of the VS Code theme:
 
@@ -42,11 +134,11 @@ The Hub Strategy Details panel preserves the GMO brand identity through a dedica
 
 Status badges (`good` / `warn` / `bad` / `public` / `private`) and the brand accent line use these variables, so the golden GMO identity stays recognizable while every state color still follows the active theme (e.g. status-ok turns red under a high-contrast error theme instead of staying hardcoded green).
 
-### Changed — Respect User Font Settings
+### 🔧 Changed — Respect User Font Settings
 
 Body text in every panel now uses `var(--vscode-font-family, 'Segoe UI')` / `var(--vscode-font-size, 14px)` and code blocks use `var(--vscode-editor-font-family, Consolas)` / `var(--vscode-editor-font-size, 13px)`. The Yekan, Vazir, Tahoma, and Consolas font stacks remain as fallbacks. As a result, the panels now respect the user's `editor.fontSize` and `editor.fontFamily` settings instead of always rendering at 14 px / 13 px.
 
-### Fixed — `NOT` Operator in Rule Conditions
+### 🐛 Fixed — `NOT` Operator in Rule Conditions
 
 In 2.0.0, the `NOT` operator could only appear at the **very beginning** of a logical expression (`NOT PIVOTPOINT = 0`). After `AND` or `OR`, `NOT` was not accepted and the parser would reject the rule. In 2.1.0 a new `parseNotExpr` layer was added to the expression evaluator (`strategy/strategy-evaluator.js`), so `NOT` is now legal both at the start and after `AND`/`OR`.
 
@@ -72,11 +164,11 @@ logical    := notExpr ( ( AND | OR ) notExpr )*
 notExpr    := NOT notExpr | comparison
 ```
 
-### Removed — Hard-Coded Content-Security-Policy
+### 🗑️ Removed — Hard-Coded Content-Security-Policy
 
 The `<meta http-equiv="Content-Security-Policy">` tag that previously locked the Run Strategy and Backtest panels to `style-src` / `font-src` from `https://www.ghadirinews.ir` has been removed. The panels now render entirely from local CSS and the bundled Yekan/Vazir/Segoe UI/Consolas fallback fonts, with no dependency on the remote host.
 
-### Notes — Compatibility
+### 📝 Notes — Compatibility
 
 - No new `activationEvents`, `commands`, `menus`, `keybindings`, `configuration`, or `configurationDefaults` were added to `package.json` — only the version number was bumped from `2.0.0` to `2.1.0`.
 - This release is a **drop-in upgrade** for end users. No new settings need to be configured; existing strategies, Hub sessions, and stored tokens continue to work unchanged.
@@ -84,11 +176,11 @@ The `<meta http-equiv="Content-Security-Policy">` tag that previously locked the
 
 ---
 
-## [2.0.0] — 2026-11-22
+## 🎉 [2.0.0] — 2026-11-22
 
 A major release that turns the extension from a syntax + backtest tool into a complete language workbench with cloud sync and local strategy execution.
 
-### Added — GMO Strategy Hub
+### ➕ Added — GMO Strategy Hub
 
 - **New sidebar view** (`gmoHubView`) in the VS Code activity bar, labeled **GMO Strategy Hub**, with a dedicated icon (`media/gmo-hub-icon.svg`).
 - **Hub Tree Provider** that lists your cloud strategies in two groups: **My Strategies** and **Forked**. The list is cached for 5 minutes (`hub-cache.js`) and refreshed on demand.
@@ -98,7 +190,7 @@ A major release that turns the extension from a syntax + backtest tool into a co
 - **Hub HTTP client** (`hub/hub-client.js`) with BOM-tolerant JSON parsing, structured errors (`{ ok, error: { code, message } }`), and authentication via the shared `gmo.token`.
 - **Hub error catalog** (`hub/hub-errors.js`) that translates API error codes into friendly Persian messages.
 
-### Added — Hub Commands
+### ➕ Added —  Hub Commands
 
 | Command | Shortcut | Description |
 |---|---|---|
@@ -111,7 +203,7 @@ A major release that turns the extension from a syntax + backtest tool into a co
 
 The four editor-context commands (`Save to Hub`, `Disconnect`, `Format Document`, `Refresh Diagnostics`) are now grouped under `1_modification` in the right-click menu, alongside `Run Backtest` and the new `Run Strategy` under `navigation`.
 
-### Added — Run Strategy
+### ➕ Added —  Run Strategy
 
 - **New command `GMO: Run Strategy`**, bound to **F5**, that executes a strategy locally:
   1. Parses the strategy with the shared `parser.js` and extracts every `FIELD(n)` used in `PARAMETERS` and `RULES`.
@@ -121,7 +213,7 @@ The four editor-context commands (`Save to Hub`, `Disconnect`, `Format Document`
   5. Renders the result in a side webview panel with four sections: **parameters table**, **rules list** (matched vs. not matched), **errors list**, and the **strategic code interpretation** produced by the parser API.
 - **Strategy runtime modules**: `strategy/strategy-runner.js`, `strategy/strategy-evaluator.js`, `strategy/strategy-fields.js`, `strategy/strategy-constants.js`.
 
-### Added — Language Intelligence (12 Providers)
+### ➕ Added —  Language Intelligence (12 Providers)
 
 A shared parser (`parser.js`) and a shared diagnostic-code catalog (`codes.js`) now power a full set of language features:
 
@@ -151,19 +243,19 @@ A shared parser (`parser.js`) and a shared diagnostic-code catalog (`codes.js`) 
   - The value type next to each `PARAMETERS` expression (e.g. "number", "string", "date+time").
 - The extension sets `editor.inlayHints.enabled` to `onUnlessPressed` by default, so inlay hints are visible and disappear while holding `Ctrl+Alt`.
 
-### Added — Signal Record Fields
+### ➕ Added —  Signal Record Fields
 
 - **`FIELD(9)` — TRADERS**: trader sentiment, an enum from `-3` to `3` (`-3`…`-1` = sellers, `0` = neutral, `1`…`3` = buyers).
 - **`FIELD(10)` — PIVOTPOINT**: distance of the current price from the pivot level, an integer in the range `-10` to `10` (positive = above pivot, negative = below pivot).
 - The hover, signature-help, and inlay-hint dictionaries have been updated to describe both new indices, and the IntelliSense completion list now suggests `TRADERS` and `PIVOTPOINT` as standard parameter names.
 
-### Added — Token Block Format
+### ➕ Added —  Token Block Format
 
 - **New keywords**: `REVISION`, `PUBLISHER`, `TOKEN`. A strategy can now be declared as a Hub-distributed token reference using `VERSION token`, a `REVISION` line, an optional `PUBLISHER:` line, and a 64-hex-character `TOKEN:` line, terminated by `END`.
 - The parser, diagnostics, completion, hover, and folding providers have been updated to recognize the token block structure.
 - **New snippet `gmo-strategy-token`** inserts a complete token block template in one Tab trigger.
 
-### Added — Snippets
+### ➕ Added —  Snippets
 
 - `gmo-strategy-token` — full token block template (NEW).
 - `gmo-last-price` — `LAST_PRICE(GREEN)` (NEW).
@@ -176,7 +268,7 @@ A shared parser (`parser.js`) and a shared diagnostic-code catalog (`codes.js`) 
 - `gmo-signal-field-name` … `gmo-signal-field-pivotpoint` — one shortcut per `FIELD(n)` for indices 0 to 10 (NEW).
 - The existing `gmo-strategy` and `gmo-signal-record` snippets now include the two new standard fields `TRADERS = FIELD(9)` and `PIVOTPOINT = FIELD(10)`.
 
-### Added — Settings
+### ➕ Added —  Settings
 
 | Setting | Type | Default | Description |
 |---|---|---|---|
@@ -191,7 +283,7 @@ A shared parser (`parser.js`) and a shared diagnostic-code catalog (`codes.js`) 
 | `gmo.hub.enabled` | Boolean | `true` | Enable Hub integration (sidebar, commands, network calls) |
 | `gmo.hub.downloadFolder` | String | `""` | Folder where Hub strategies are saved locally |
 
-### Added — Project Structure
+### ➕ Added —  Project Structure
 
 - **`parser.js`** — shared parser for document structure (headers, `PARAMETERS`, `RULES`, token blocks) and helpers (`isSignal`, `isAction`, `isFunction`, `isKeyword`, `isLogicalOp`, `parseDocument`).
 - **`codes.js`** — shared catalog of diagnostic codes used by both the diagnostic provider and the code-action provider, removing any circular dependency between them.
@@ -206,38 +298,38 @@ A shared parser (`parser.js`) and a shared diagnostic-code catalog (`codes.js`) 
 - `Linters` added to the `categories` list.
 - Persian search keywords (`طلا`, `استراتژی`, `معاملات`, `بک‌تست`, `مخزن`) and English keywords (`hub`, `goldai`, `gmo-strategy`) added to `package.json`.
 
-### Changed — Unified Authentication
+### 🔧 Changed — Unified Authentication
 
 - **Single token** `gmo.token` (stored in `context.secrets`) is now shared across **Backtest**, **Run Strategy**, and **Strategy Hub**. Logging in once enables everything; logging out clears the token everywhere and resets the Hub view to its not-logged-in welcome state.
 - The `User-Agent` header for all HTTPS requests now reports `GMO-VSCode-Extension/2.0.0`.
 - When a Backtest response returns `..!` (invalid token), the extension now also resets the Hub session and tree, in addition to clearing the token and prompting for re-login.
 - After a successful login, the Hub tree is force-reloaded automatically so the sidebar reflects the new account without manual action.
 
-### Changed — Backtest
+### 🔧 Changed — Backtest
 
 - The Backtest flow now also calls the **Parser API** (`/cmd/gmo/v1/STRATEGY/parser/`) in parallel with the Backtest API and renders the strategic code interpretation in the same result panel, under a dedicated **"Strategic code interpretation"** section.
 - The result webview styling has been refined: dedicated table styles (header background `#0a2b5c`, zebra-striped rows), `code` chip styling, RTL layout preserved.
 
-### Changed — Menus & Activation
+### 🔧 Changed — Menus & Activation
 
 - All commands now carry a `category` (`GMO` or `GMO Hub`) and an `icon` (codicon), so they render consistently in the Command Palette and the Hub view.
 - The editor context menu is reorganized: `Run Backtest` and `Run Strategy` sit under `navigation`; `Save to Hub`, `Disconnect`, `Format Document`, and `Refresh Diagnostics` sit under `1_modification`.
 - `activationEvents` extended with `onView:gmoHubView` and all new `gmo.hub.*` / `gmo.runStrategy` / `gmo.refreshDiagnostics` commands.
 - `viewsWelcome` content added to greet users who have not yet logged in.
 
-### Changed — Description
+### 🔧 Changed — Description
 
 - `package.json` `description` updated to **"GMO Strategy language support (Strategy Hub + simulation execution)"** to reflect the new capabilities.
 
 ---
 
-## [1.1.0] — 2026-11-02
+## 🎉 [1.1.0] — 2026-11-02
 
-### Fixed
+### 🐛 Fixed 
 
 - **Theme colors now apply correctly in VS Code's default theme** — Syntax highlighting colors (keywords, signals, actions, functions, variables, numbers, strings, and operators) are now consistently applied even when using VS Code's built-in *Light*, *Dark*, or *High Contrast* themes, not just the dedicated **GMO Strategy** theme. This was achieved by adding proper `configurationDefaults` for `editor.tokenColorCustomizations` in `package.json`.
 
-### Added
+### ➕ Added
 
 - **Auto-formatting support** for `.gmo` files:
   - `Shift+Alt+F` / `Shift+Option+F` (macOS) to format manually
@@ -251,15 +343,15 @@ A shared parser (`parser.js`) and a shared diagnostic-code catalog (`codes.js`) 
 - **New command**: `GMO: Format Document`
 - **New snippet: `gmo-signal-record`** — Quickly insert the full standard set of signal record fields (`SIGNAL`, `CONFIDENCE`, `DATETIME`, `PRICE`, `GmoML`, `MARKET`, `FACTOR`) with a single Tab trigger. Ideal for bootstrapping the `PARAMETERS:` block of any new strategy.
 
-### Changed
+### 🔧 Changed
 
 - Bumped extension version from `1.0.0` → `1.1.0`.
 
 ---
 
-## [1.0.0] — Initial Release
+## 🎉 [1.0.0] — Initial Release
 
-### Added
+### ➕ Added
 
 - Full **GMO Strategy Language** (`.gmo`) support in VS Code:
   - Syntax highlighting via TextMate grammar (`gmo.tmLanguage.json`)
@@ -282,9 +374,10 @@ A shared parser (`parser.js`) and a shared diagnostic-code catalog (`codes.js`) 
 
 ---
 
-## Links
+## 🔗 Links
 
 - [Repository](https://github.com/ghadirisoft/gmo-strategy-language-extension)
 - [Report a Bug](https://github.com/ghadirisoft/gmo-strategy-language-extension/issues)
 - [Smart Gold Trading Decision Assistant](https://www.ghadirinews.ir/news/economy/bank/tools/gold-market/)
 - [GMO Strategy Hub](https://www.ghadirinews.ir/news/economy/bank/tools/gold-market/strategy/hub/)
+- [GMO Strategy Language Reference](https://www.ghadirinews.ir/news/economy/bank/tools/gold-market/strategy/reference/)

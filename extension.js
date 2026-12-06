@@ -85,7 +85,7 @@ function httpsPost(url, bodyStr, extraHeaders) {
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
         'Content-Length': Buffer.byteLength(bodyStr, 'utf8'),
-        'User-Agent': 'GMO-VSCode-Extension/2.0.0',
+        'User-Agent': 'GMO-VSCode-Extension/2.2.0',
         Accept: '*/*',
         Connection: 'close',
       },

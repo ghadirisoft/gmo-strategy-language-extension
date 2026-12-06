@@ -41,7 +41,7 @@ function request(url, method, params) {
     }
 
     const headers = {
-      'User-Agent': 'GMO-VSCode-Extension/2.0.0',
+      'User-Agent': 'GMO-VSCode-Extension/2.2.0',
       'Accept': 'application/json',
       'Connection': 'close',
     };
