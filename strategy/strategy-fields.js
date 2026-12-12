@@ -25,7 +25,7 @@ const FIELD_TYPES = {
 const FIELDS = [
   {
     index: 0,
-    name: 'نام سیگنال',
+    name: 'SIGNAL',
     type: FIELD_TYPES.ENUM,
     enum: ['GREEN', 'RED', 'BLUE', 'YELLOW'],
     description: 'نوع سیگنال ورودی',
@@ -34,7 +34,7 @@ const FIELDS = [
   },
   {
     index: 1,
-    name: 'درصد اعتماد',
+    name: 'CONFIDENCE',
     type: FIELD_TYPES.NUMBER,
     description: 'درصد اعتماد سیگنال (۰ تا ۱۰۰)',
     defaultValue: '75',
@@ -42,7 +42,7 @@ const FIELDS = [
   },
   {
     index: 2,
-    name: 'تاریخ میلادی',
+    name: 'DATE',
     type: FIELD_TYPES.DATE,
     description: 'تاریخ میلادی سیگنال',
     defaultValue: '',
@@ -50,7 +50,7 @@ const FIELDS = [
   },
   {
     index: 3,
-    name: 'تاریخ شمسی',
+    name: 'HDATE',
     type: FIELD_TYPES.STRING,
     description: 'تاریخ شمسی سیگنال',
     defaultValue: '',
@@ -58,7 +58,7 @@ const FIELDS = [
   },
   {
     index: 4,
-    name: 'ساعت',
+    name: 'TIME',
     type: FIELD_TYPES.TIME,
     description: 'ساعت صدور سیگنال',
     defaultValue: '',
@@ -66,7 +66,7 @@ const FIELDS = [
   },
   {
     index: 5,
-    name: 'قیمت',
+    name: 'PRICE',
     type: FIELD_TYPES.NUMBER,
     description: 'قیمت طلا در لحظه سیگنال',
     defaultValue: '5000000',
@@ -74,7 +74,7 @@ const FIELDS = [
   },
   {
     index: 6,
-    name: 'پیشنهاد GmoML',
+    name: 'GMOML',
     type: FIELD_TYPES.ENUM,
     enum: ['0', '1', '2', '3', '4'],
     description: 'پیشنهاد سامانه GmoML: 0=صبر، 1=خرید، 2=فروش، 3=خرید محدود، 4=فروش محدود',
@@ -83,7 +83,7 @@ const FIELDS = [
   },
   {
     index: 7,
-    name: 'وضعیت بازار',
+    name: 'MARKET',
     type: FIELD_TYPES.ENUM,
     enum: ['-1', '0', '1'],
     description: 'وضعیت بازار: -1=نزولی، 0=خنثی، 1=صعودی',
@@ -92,7 +92,7 @@ const FIELDS = [
   },
   {
     index: 8,
-    name: 'عامل رخداد سیگنال',
+    name: 'FACTORE',
     type: FIELD_TYPES.ENUM,
     enum: ['0', '1', '2'],
     description: 'عامل رخداد: 0=تغییرات آستانه، 1=هشدار زودهنگام، 2=جهش ناگهانی قیمت',
@@ -101,7 +101,7 @@ const FIELDS = [
   },
   {
     index: 9,
-    name: 'وضعیت معامله‌گران',
+    name: 'TRADERS',
     type: FIELD_TYPES.ENUM,
     enum: ['-3', '-2', '-1', '0', '1', '2', '3'],
     description: 'تمایل معامله‌گران: -3 تا -1=فروشندگان، 0=خنثی، 1 تا 3=خریداران',
@@ -110,7 +110,7 @@ const FIELDS = [
   },
   {
     index: 10,
-    name: 'فاصله از سطح محوری',
+    name: 'PIVOTPOINT',
     type: FIELD_TYPES.NUMBER,
     description: 'فاصله قیمت از PivotPoint (مثبت=بالاتر، منفی=پایین‌تر)',
     defaultValue: '0',

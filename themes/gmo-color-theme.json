@@ -15,8 +15,12 @@
   },
   "tokenColors": [
     {
-      "name": "Comments",
-      "scope": "comment.line.double-slash.gmo",
+      "name": "Comments (//, #, REM)",
+      "scope": [
+        "comment.line.double-slash.gmo",
+        "comment.line.number-sign.gmo",
+        "comment.line.rem.gmo"
+      ],
       "settings": {
         "foreground": "#8a94a3",
         "fontStyle": "italic"
@@ -100,8 +104,11 @@
       }
     },
     {
-      "name": "Strings",
-      "scope": "string.quoted.single.gmo",
+      "name": "Strings (single & double quotes)",
+      "scope": [
+        "string.quoted.single.gmo",
+        "string.quoted.double.gmo"
+      ],
       "settings": {
         "foreground": "#6b4f2e"
       }

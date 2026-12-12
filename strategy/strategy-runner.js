@@ -2,15 +2,21 @@
 // ============================================================
 // اجرای استراتژی GMO در اکستنشن VS Code
 //
-// جریان:
+// جریان (نسخه ۲.۳.۰ به بعد):
 //   1) کد استراتژی را از editor می‌گیرد.
 //   2) با parser.js موجود، پارامترها و قوانین را استخراج می‌کند.
 //   3) تمام FIELD(n) هایی که در PARAMETERS/RULES استفاده شده‌اند را پیدا می‌کند.
-//   4) مقادیر آن FIELDها را از کاربر با InputBox می‌گیرد (با اعتبارسنجی).
+//   4) ⭐ قبل از گرفتن مقادیر، از کاربر می‌پرسد:
+//        - «ورود مقادیر جدید» → همان روال قبلی: یکی یکی FIELD(n) ها را می‌گیرد.
+//        - «استفاده از رکورد ذخیره‌شده» → لیست رکوردها را نمایش می‌دهد و
+//          کاربر یکی را انتخاب می‌کند. مقادیر آن رکورد به‌عنوان fieldValues
+//          استفاده می‌شوند.
 //   5) تمام توابع آماری استفاده‌شده در قوانین را با Promise.all از APIها فراخوانی می‌کند.
 //   6) strategy-evaluator را صدا می‌زند.
 //   7) parser text را از Parser API می‌گیرد.
 //   8) نتیجه را در webview نمایش می‌دهد.
+//   9) ⭐ در صورت انتخاب «ورود مقادیر جدید»، پس از اجرای موفق از کاربر
+//      می‌پرسد آیا مقادیر به‌عنوان رکورد ذخیره شوند یا خیر.
 // ============================================================
 
 'use strict';
@@ -19,8 +25,9 @@ const vscode = require('vscode');
 const https = require('https');
 const parser = require('../parser');
 const evaluator = require('./strategy-evaluator');
-const { getField, validateFieldValue, FIELDS } = require('./strategy-fields');
+const { getField, getFieldName, validateFieldValue, FIELDS } = require('./strategy-fields');
 const { URLS, FUNCTION_TO_URL, SECRET_TOKEN_KEY } = require('./strategy-constants');
+const records = require('./strategy-records');
 
 // ============================================================
 // Helper: درخواست HTTPS (مشابه httpsPost در extension.js)
@@ -486,6 +493,21 @@ async function fetchParserInterpretation(code, token) {
 /**
  * اجرای استراتژی فعال.
  *
+ * جریان کامل در نسخه ۲.۳.۰:
+ *   1) کد را از editor می‌گیرد و آن را parse می‌کند.
+ *   2) FIELD(n) ها و توابع آماری را استخراج می‌کند.
+ *   3) توکن را بررسی می‌کند (در صورت نبودن، login می‌کند).
+ *   4) ⭐ از کاربر می‌پرسد: «ورود مقادیر جدید» یا «استفاده از رکورد ذخیره‌شده».
+ *      - اگر رکورد ذخیره‌شده: لیست رکوردها را نشان می‌دهد، کاربر یکی را انتخاب
+ *        می‌کند، و fieldValues از آن رکورد ساخته می‌شود.
+ *      - اگر ورود جدید: promptFieldValues همان روال قبلی را اجرا می‌کند.
+ *   5) API توابع آماری را موازی فراخوانی می‌کند.
+ *   6) strategy-evaluator را صدا می‌زند.
+ *   7) Parser API را فراخوانی می‌کند.
+ *   8) نتیجه را در webview نمایش می‌دهد.
+ *   9) ⭐ در صورت انتخاب «ورود مقادیر جدید»، پس از اجرای موفق از کاربر
+ *      می‌پرسد آیا مقادیر به‌عنوان رکورد ذخیره شوند یا خیر.
+ *
  * @param {vscode.ExtensionContext} context
  * @param {function} getStoredTokenFn تابع دریافت توکن (برای unit-test و reuse)
  * @param {function} loginCommandFn تابع ورود (در صورت نیاز)
@@ -543,18 +565,93 @@ async function runStrategyCommand(context, getStoredTokenFn, loginCommandFn) {
     if (!token) return;
   }
 
-  // ۴) دریافت مقادیر FIELD از کاربر
+  // ۴) ⭐ انتخاب منبع مقادیر: رکورد ذخیره‌شده یا ورود جدید
   let fieldValues;
-  try {
-    fieldValues = await promptFieldValues(fieldIndices, context);
-  } catch (e) {
-    vscode.window.showErrorMessage('خطا در دریافت مقادیر: ' + e.message);
+  let usedRecordId = null; // اگر از رکورد استفاده شد، برای گزارش نهایی
+  let usedRecordName = null; // نام رکورد برای banner در نتیجه
+  let cameFromNewInput = false; // اگر ورود جدید بود، برای prompt ذخیره پس از اجرا
+
+  const sourcePick = await promptFieldSource(context, fieldIndices);
+  if (sourcePick === null) {
+    // کاربر در QuickPick اصلی انصراف زد
     return;
   }
 
-  if (fieldValues === null) {
-    // کاربر لغو کرد
-    return;
+  if (sourcePick === 'saved') {
+    // استفاده از رکورد ذخیره‌شده
+    const pickedRecord = await pickSavedRecord(context, fieldIndices);
+    if (!pickedRecord) return; // لغو یا لیست خالی
+    usedRecordId = pickedRecord.id;
+    usedRecordName = pickedRecord.name;
+    fieldValues = buildFieldValuesFromRecord(pickedRecord, fieldIndices);
+
+    // ⭐ نکته‌ی فراموش‌شده: اگر رکورد همه‌ی FIELDهای استفاده‌شده در
+    //   استراتژی فعلی را نداشته باشد (مثلاً استراتژی از FACTOR استفاده
+    //   می‌کند ولی رکورد FACTOR ندارد)، باید مقادیر ناقص را از کاربر
+    //   بگیریم و سپس به او پیشنهاد ذخیره بدهیم:
+    //     - ذخیره به‌عنوان رکورد جدید (با نام جدید)
+    //     - یا بروزرسانی همان رکورد انتخاب‌شده با مقادیر جدید
+    const missingIndices = fieldIndices.filter(
+      (idx) => !pickedRecord.values.has(idx)
+    );
+
+    if (missingIndices.length > 0) {
+      // ۱) به کاربر اطلاع بده و مقادیر ناقص را بگیر
+      const missingFieldNames = missingIndices
+        .map((idx) => `FIELD(${idx}) (${getFieldName(idx)})`)
+        .join('، ');
+      vscode.window.showInformationMessage(
+        `رکورد «${pickedRecord.name}» شامل این فیلدهای استفاده‌شده در استراتژی نیست: ${missingFieldNames}. ` +
+        `لطفاً مقدار هر کدام را وارد کنید.`
+      );
+
+      let missingValues;
+      try {
+        missingValues = await promptFieldValues(missingIndices, context);
+      } catch (e) {
+        vscode.window.showErrorMessage('خطا در دریافت مقادیر ناقص: ' + e.message);
+        return;
+      }
+      if (missingValues === null) {
+        // کاربر لغو کرد
+        return;
+      }
+
+      // ۲) ادغام مقادیر ناقص با fieldValues
+      for (const [k, v] of missingValues) {
+        fieldValues.set(k, v);
+      }
+
+      // ۳) از کاربر بپرس: ذخیره به‌عنوان رکورد جدید یا بروزرسانی رکورد فعلی؟
+      try {
+        const result = await promptPersistMissingValues(
+          context,
+          pickedRecord,
+          missingValues
+        );
+        if (result && result.kind === 'new' && result.record) {
+          // رکورد جدید ساخته شد → banner نتیجه را به‌روز کن
+          usedRecordId = result.record.id;
+          usedRecordName = result.record.name;
+        }
+      } catch (e) {
+        console.warn('[GMO Strategy] persist missing values failed:', e && e.message);
+      }
+    }
+  } else {
+    // ورود مقادیر جدید
+    try {
+      fieldValues = await promptFieldValues(fieldIndices, context);
+    } catch (e) {
+      vscode.window.showErrorMessage('خطا در دریافت مقادیر: ' + e.message);
+      return;
+    }
+
+    if (fieldValues === null) {
+      // کاربر لغو کرد
+      return;
+    }
+    cameFromNewInput = true;
   }
 
   // ۵) فراخوانی APIها (با progress)
@@ -621,7 +718,360 @@ async function runStrategyCommand(context, getStoredTokenFn, loginCommandFn) {
     fieldValues,
     strategyName: parsedDoc.strategyName,
     strategyVersion: parsedDoc.strategyVersion,
+    usedRecordId, // اگر از رکورد استفاده شد، در banner نمایش داده می‌شود
+    usedRecordName,
   });
+
+  // ۸) ⭐ اگر مقادیر به‌صورت دستی وارد شده‌اند (نه از رکورد)،
+  //    پیشنهاد ذخیره به‌عنوان رکورد.
+  if (cameFromNewInput) {
+    try {
+      await promptSaveAsRecord(context, fieldValues);
+    } catch (e) {
+      console.warn('[GMO Strategy] save-as-record prompt failed:', e && e.message);
+    }
+  }
+}
+
+// ============================================================
+// بخش ۵ب: helperهای مربوط به رکوردهای ذخیره‌شده
+// ============================================================
+
+/**
+ * از کاربر می‌پرسد که مقادیر FIELD را از کجا می‌خواهد:
+ *   - «ورود مقادیر جدید»
+ *   - «استفاده از رکورد ذخیره‌شده» (اگر رکوردی وجود دارد)
+ *
+ * @param {vscode.ExtensionContext} context
+ * @param {Array<number>} fieldIndices ایندکس‌های FIELD استفاده‌شده در استراتژی.
+ * @returns {Promise<'new'|'saved'|null>}
+ *   - 'new'     → ورود مقادیر جدید
+ *   - 'saved'   → استفاده از رکورد ذخیره‌شده
+ *   - null      → کاربر انصراف زد (یا رکوردی نیست و ورود جدید انتخاب شد)
+ */
+async function promptFieldSource(context, fieldIndices) {
+  // اگر هیچ FIELD استفاده نشده، نیازی به پرسش نیست — ورود جدید.
+  if (!fieldIndices || fieldIndices.length === 0) {
+    return 'new';
+  }
+
+  // تعداد رکوردها را بررسی کن
+  let savedList = [];
+  try {
+    savedList = await records.listRecords(context);
+  } catch (e) {
+    console.warn('[GMO Strategy] listRecords failed:', e && e.message);
+    savedList = [];
+  }
+
+  // اگر رکوردی ذخیره نشده، مستقیم ورود جدید را انجام بده.
+  if (savedList.length === 0) {
+    return 'new';
+  }
+
+  // QuickPick با دو گزینه
+  const items = [
+    {
+      label: '$(edit) ورود مقادیر جدید برای پارامتر‌ها',
+      description: '',
+      value: 'new',
+    },
+    {
+      label: `$(database) استفاده از رکورد ذخیره‌شده`,
+      description: ` [${savedList.length} رکورد موجود]`,
+      value: 'saved',
+    },
+  ];
+
+  const picked = await vscode.window.showQuickPick(items, {
+    placeHolder: 'منبع مقادیر FIELD را برای اجرای استراتژی انتخاب کنید',
+    ignoreFocusOut: true,
+  });
+
+  if (!picked) return null;
+  return picked.value;
+}
+
+/**
+ * لیست رکوردهای ذخیره‌شده را در یک QuickPick نمایش می‌دهد و کاربر یکی را انتخاب می‌کند.
+ * هر آیتم یک دکمه‌ی حذف ($(trash)) دارد که اگر کاربر روی آن کلیک کند،
+ * پس از تأیید، رکورد حذف می‌شود و لیست دوباره نمایش داده می‌شود.
+ *
+ * برای پشتیبانی از دکمه‌ی حذف، از createQuickPick سطح پایین‌تر استفاده می‌کنیم
+ * (showQuickPick رویداد کلیک روی دکمه را به‌صورت کامل پشتیبانی نمی‌کند).
+ *
+ * @param {vscode.ExtensionContext} context
+ * @param {Array<number>} fieldIndices ایندکس‌های FIELD استفاده‌شده (برای نمایش خلاصه).
+ * @returns {Promise<object|null>} رکورد انتخاب‌شده، یا null اگر لغو شد یا لیست خالی شد.
+ */
+async function pickSavedRecord(context, fieldIndices) {
+  const TRASH_BTN = { iconPath: new vscode.ThemeIcon('trash'), tooltip: 'حذف این رکورد' };
+
+  while (true) {
+    const list = await records.listRecords(context);
+    if (list.length === 0) {
+      vscode.window.showInformationMessage(
+        'هیچ رکوردی ذخیره نشده است. ابتدا از Command Palette دستور «GMO: ساخت رکورد سیگنال» را اجرا کنید.'
+      );
+      return null;
+    }
+
+    const items = list.map((r) => {
+      const summary = records.recordSummary(r, (idx) => {
+        const f = getField(idx);
+        return f ? f.name : ('F' + idx);
+      });
+      // خلاصه‌ی فیلدهای استفاده‌شده در استراتژی فعلی را برجسته کن
+      const usedFields = fieldIndices
+        .filter((idx) => r.values.has(idx))
+        .map((idx) => `${getFieldName(idx)}=${r.values.get(idx)}`)
+        .join(' | ');
+      return {
+        label: r.name,
+        description: ` [${r.values.size} فیلد]`,
+        detail: usedFields ? ` ${usedFields}` : summary,
+        record: r,
+        buttons: [TRASH_BTN],
+      };
+    });
+
+    // از createQuickPick استفاده می‌کنیم تا رویداد کلیک روی دکمه را بگیریم.
+    const qp = vscode.window.createQuickPick();
+    qp.items = items;
+    qp.placeholder = 'رکورد سیگنالی که می‌خواهید استراتژی با آن اجرا شود را انتخاب کنید';
+    qp.ignoreFocusOut = true;
+    qp.matchOnDetail = true;
+
+    const result = await new Promise((resolve) => {
+      let resolved = false;
+      const done = (val) => {
+        if (resolved) return;
+        resolved = true;
+        try { qp.hide(); } catch (e) {}
+        resolve(val);
+      };
+
+      qp.onDidAccept(() => {
+        const sel = qp.activeItems && qp.activeItems[0];
+        done(sel ? sel.record : null);
+      });
+
+      qp.onDidTriggerItemButton(async (e) => {
+        const rec = e.item && e.item.record;
+        if (!rec) return;
+        // تأیید حذف
+        const act = await vscode.window.showWarningMessage(
+          `آیا از حذف رکورد «${rec.name}» مطمئن هستید؟`,
+          { modal: true },
+          'حذف',
+          'انصراف'
+        );
+        if (act !== 'حذف') return;
+        try {
+          const ok = await records.deleteRecord(context, rec.id);
+          if (ok) {
+            vscode.window.showInformationMessage(`🗑 رکورد «${rec.name}» حذف شد.`);
+            // لیست را دوباره بساز
+            done('__refresh__');
+          } else {
+            vscode.window.showErrorMessage('رکورد پیدا نشد.');
+          }
+        } catch (e2) {
+          vscode.window.showErrorMessage('خطا در حذف رکورد: ' + (e2 && e2.message));
+        }
+      });
+
+      qp.onDidHide(() => done(null));
+
+      qp.show();
+    });
+
+    try { qp.dispose(); } catch (e) {}
+
+    if (result === '__refresh__') continue; // حذف انجام شد، لیست دوباره نمایش داده شود
+    return result; // رکورد انتخاب‌شده یا null
+  }
+}
+
+/**
+ * از یک رکورد ذخیره‌شده، Map<number,string> می‌سازد که فقط ایندکس‌های
+ * استفاده‌شده در استراتژی فعلی را شامل می‌شود.
+ *
+ * اگر فیلدی در رکورد نبود، مقدار پیش‌فرض فیلد استفاده می‌شود.
+ * اگر فیلد ناشناخته بود و پیش‌فرض هم نداشت، از کاربر پرسیده نمی‌شود
+ * (در evaluator به‌عنوان FIELD ناشناخته خطا می‌دهد).
+ *
+ * @param {object} record
+ * @param {Array<number>} fieldIndices
+ * @returns {Map<number,string>}
+ */
+function buildFieldValuesFromRecord(record, fieldIndices) {
+  const out = new Map();
+  if (!record || !record.values) return out;
+
+  for (const idx of fieldIndices) {
+    if (record.values.has(idx)) {
+      out.set(idx, String(record.values.get(idx)));
+    } else {
+      const f = getField(idx);
+      if (f && f.defaultValue !== undefined && f.defaultValue !== '') {
+        out.set(idx, String(f.defaultValue));
+      }
+    }
+  }
+
+  // بقیه‌ی مقادیر رکورد را هم اضافه می‌کنیم تا در گزارش نهایی
+  // همه‌ی FIELDهای رکورد قابل مشاهده باشند (نه فقط استفاده‌شده‌ها).
+  for (const [k, v] of record.values) {
+    if (!out.has(k)) {
+      out.set(k, String(v));
+    }
+  }
+
+  return out;
+}
+
+/**
+ * پس از اجرای موفق با مقادیر دستی، از کاربر می‌پرسد آیا می‌خواهد
+ * آن مقادیر به‌عنوان رکورد ذخیره شوند.
+ *
+ * @param {vscode.ExtensionContext} context
+ * @param {Map<number,string>} fieldValues
+ * @returns {Promise<void>}
+ */
+async function promptSaveAsRecord(context, fieldValues) {
+  const action = await vscode.window.showInformationMessage(
+    'آیا می‌خواهید این مقادیر به‌عنوان یک رکورد سیگنال ذخیره شوند تا دفعه‌بعد با یک کلیک استفاده کنید؟',
+    'ذخیره به‌عنوان رکورد',
+    'خیر'
+  );
+  if (action !== 'ذخیره به‌عنوان رکورد') return;
+
+  const name = await vscode.window.showInputBox({
+    prompt: 'نام رکورد را وارد کنید',
+    placeHolder: 'مثلاً: سیگنال تستی صعودی قوی',
+    ignoreFocusOut: true,
+    validateInput: (v) => {
+      if (!v || !v.trim()) return 'نام نمی‌تواند خالی باشد';
+      if (v.length > 80) return 'نام بیش از حد طولانی است';
+      return null;
+    },
+  });
+  if (!name) return;
+
+  try {
+    const rec = await records.createRecord(context, { name, values: fieldValues });
+    vscode.window.showInformationMessage(`✅ رکورد «${rec.name}» ذخیره شد.`);
+  } catch (e) {
+    vscode.window.showErrorMessage('خطا در ذخیره‌ی رکورد: ' + (e && e.message));
+  }
+}
+
+/**
+ * ⭐ پس از انتخاب یک رکورد ذخیره‌شده و گرفتن مقادیر ناقص از کاربر،
+ * از او می‌پرسد که این مقادیر جدید را چگونه ذخیره کند:
+ *
+ *   ۱) «ذخیره به‌عنوان رکورد جدید» → یک کپی از رکورد فعلی می‌سازد
+ *      (با همه‌ی مقادیر قبلی + مقادیر جدید) و یک نام جدید می‌گیرد.
+ *   ۲) «بروزرسانی رکورد فعلی» → همان رکورد انتخاب‌شده را با مقادیر
+ *      جدید به‌روزرسانی می‌کند.
+ *   ۳) «بدون ذخیره» → فقط اجرا ادامه پیدا کند.
+ *
+ * @param {vscode.ExtensionContext} context
+ * @param {object} originalRecord رکوردی که کاربر انتخاب کرده بود.
+ * @param {Map<number,string>} missingValues مقادیر ناقصی که از کاربر گرفته شد.
+ * @returns {Promise<{kind:'new'|'update'|'skip', record?:object}|null>}
+ */
+async function promptPersistMissingValues(context, originalRecord, missingValues) {
+  if (!missingValues || missingValues.size === 0) {
+    return { kind: 'skip' };
+  }
+
+  // خلاصه‌ی مقادیر ناقص برای نمایش در پیام
+  const missingSummary = Array.from(missingValues.entries())
+    .map(([idx, val]) => `${getFieldName(idx)}=${val}`)
+    .join('، ');
+
+  // دکمه‌ها: راست به چپ در VS Code به ترتیب نمایش داده می‌شوند.
+  const action = await vscode.window.showInformationMessage(
+    `مقادیر ناقص وارد شد: ${missingSummary}. ` +
+    `چگونه ذخیره شوند؟`,
+    'ذخیره به‌عنوان رکورد جدید',
+    'بروزرسانی رکورد فعلی',
+    'بدون ذخیره'
+  );
+
+  if (action === 'بدون ذخیره' || !action) {
+    return { kind: 'skip' };
+  }
+
+  // مقادیر ادغام‌شده: همه‌ی مقادیر رکورد اصلی + مقادیر ناقص جدید
+  const mergedValues = new Map();
+  if (originalRecord && originalRecord.values) {
+    for (const [k, v] of originalRecord.values) {
+      mergedValues.set(k, String(v));
+    }
+  }
+  for (const [k, v] of missingValues) {
+    mergedValues.set(k, String(v));
+  }
+
+  if (action === 'بروزرسانی رکورد فعلی') {
+    // بروزرسانی رکورد موجود
+    try {
+      const updated = await records.updateRecord(context, originalRecord.id, {
+        values: mergedValues,
+      });
+      if (updated) {
+        vscode.window.showInformationMessage(
+          `✅ رکورد «${updated.name}» با مقادیر جدید به‌روزرسانی شد.`
+        );
+        return { kind: 'update', record: updated };
+      } else {
+        vscode.window.showErrorMessage('رکورد پیدا نشد (شاید هم‌زمان حذف شده).');
+        return { kind: 'skip' };
+      }
+    } catch (e) {
+      vscode.window.showErrorMessage('خطا در بروزرسانی رکورد: ' + (e && e.message));
+      return { kind: 'skip' };
+    }
+  }
+
+  // action === 'ذخیره به‌عنوان رکورد جدید'
+  // نام پیشنهادی: نام اصلی + « (افزوده‌شده)»
+  const suggestedName = (originalRecord && originalRecord.name)
+    ? `${originalRecord.name} (افزوده‌شده)`
+    : 'رکورد افزوده‌شده';
+
+  const newName = await vscode.window.showInputBox({
+    prompt: 'نام رکورد جدید را وارد کنید',
+    placeHolder: 'مثلاً: سیگنال تستی صعودی قوی (نسخه‌ی کامل)',
+    value: suggestedName,
+    ignoreFocusOut: true,
+    validateInput: (v) => {
+      if (!v || !v.trim()) return 'نام نمی‌تواند خالی باشد';
+      if (v.length > 80) return 'نام بیش از حد طولانی است';
+      return null;
+    },
+  });
+  if (!newName) {
+    // کاربر لغو کرد → بدون ذخیره ادامه بده
+    return { kind: 'skip' };
+  }
+
+  try {
+    const rec = await records.createRecord(context, {
+      name: newName,
+      values: mergedValues,
+    });
+    vscode.window.showInformationMessage(
+      `✅ رکورد جدید «${rec.name}» با مقادیر کامل ذخیره شد.`
+    );
+    return { kind: 'new', record: rec };
+  } catch (e) {
+    vscode.window.showErrorMessage('خطا در ذخیره‌ی رکورد جدید: ' + (e && e.message));
+    return { kind: 'skip' };
+  }
 }
 
 // ============================================================
@@ -639,6 +1089,8 @@ async function runStrategyCommand(context, getStoredTokenFn, loginCommandFn) {
  *   fieldValues: Map<number, any>,
  *   strategyName: string|null,
  *   strategyVersion: string|null,
+ *   usedRecordId?: string|null,
+ *   usedRecordName?: string|null,
  * }} data
  */
 function showStrategyResultPanel(data) {
@@ -647,8 +1099,10 @@ function showStrategyResultPanel(data) {
     rules,
     errors,
     parserText,
+    fieldValues,
     strategyName,
     strategyVersion,
+    usedRecordName,
   } = data;
 
   const title = strategyName
@@ -661,6 +1115,14 @@ function showStrategyResultPanel(data) {
     vscode.ViewColumn.Beside,
     { enableScripts: false }
   );
+
+  // ----- بنر رکورد استفاده‌شده (در صورت وجود) -----
+  const recordBannerHtml = usedRecordName
+    ? `<div class="record-banner">🗄 اجرا با رکورد ذخیره‌شده: <strong>${escapeHtml(usedRecordName)}</strong></div>`
+    : '';
+
+  // ----- بخش ۰: خلاصه‌ی مقادیر ورودی FIELD -----
+  const inputFieldsHtml = renderInputFieldValues(fieldValues);
 
   // ----- بخش ۱: پارامترها -----
   const parametersHtml = renderParametersTable(parameters);
@@ -897,10 +1359,25 @@ function showStrategyResultPanel(data) {
     padding-right: 20px;
     color: var(--vscode-errorForeground, #991b1b);
   }
+  .record-banner {
+    padding: 10px 14px;
+    border-radius: 8px;
+    margin-bottom: 16px;
+    background: var(--vscode-textBlockQuote-background, rgba(125, 125, 125, 0.12));
+    border: 1px solid var(--vscode-textBlockQuote-border, #b0b0b0);
+    color: var(--vscode-foreground, #333);
+    font-weight: 600;
+    text-align: center;
+  }
+  .record-banner strong { color: var(--vscode-textLink-foreground); }
+  .input-fields-table th { width: 25%; }
+  .input-fields-table code { background: none; color: inherit; padding: 0; }
 </style>
 </head>
 <body>
+  ${recordBannerHtml}
   ${errorsHtml}
+  ${inputFieldsHtml}
   ${parametersHtml}
   ${rulesHtml}
   ${parserHtml}
@@ -930,6 +1407,54 @@ function renderParametersTable(parameters) {
         <th>نام</th>
         <th>عبارت</th>
         <th>مقدار نهایی</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${rows}
+    </tbody>
+  </table>
+</div>`;
+}
+
+/**
+ * جدول مقادیر FIELD(n) که به‌عنوان ورودی استفاده شده‌اند را رندر می‌کند.
+ * این جدول به کاربر کمک می‌کند ببیند چه مقادیری (چه از رکورد، چه از ورود دستی)
+ * در این اجرا استفاده شده‌اند.
+ *
+ * @param {Map<number,string>} fieldValues
+ * @returns {string}
+ */
+function renderInputFieldValues(fieldValues) {
+  if (!fieldValues || fieldValues.size === 0) {
+    return '';
+  }
+
+  // مرتب‌سازی ایندکس‌ها
+  const indices = Array.from(fieldValues.keys()).sort((a, b) => a - b);
+  if (indices.length === 0) return '';
+
+  const rows = indices.map((idx) => {
+    const field = getField(idx);
+    const name = field ? field.name : `FIELD(${idx})`;
+    const desc = field ? field.description : '';
+    const val = fieldValues.get(idx);
+    return `<tr>
+      <td><code>FIELD(${idx})</code></td>
+      <td><strong>${escapeHtml(name)}</strong></td>
+      <td>${escapeHtml(String(val))}</td>
+      <td><span style="color: var(--vscode-descriptionForeground, #9ca3af); font-size: 12px;">${escapeHtml(desc)}</span></td>
+    </tr>`;
+  }).join('\n');
+
+  return `<h2>📥 مقادیر ورودی FIELD</h2>
+<div class="section">
+  <table class="input-fields-table">
+    <thead>
+      <tr>
+        <th>فیلد</th>
+        <th>نام</th>
+        <th>مقدار</th>
+        <th>توضیح</th>
       </tr>
     </thead>
     <tbody>
@@ -1035,4 +1560,11 @@ module.exports = {
   showStrategyResultPanel,
   httpsPost,
   httpsGet,
+  // صادرات برای records (استفاده در extension.js و records-commands.js):
+  promptFieldSource,
+  pickSavedRecord,
+  buildFieldValuesFromRecord,
+  promptSaveAsRecord,
+  promptPersistMissingValues,
+  renderInputFieldValues,
 };

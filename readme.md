@@ -101,6 +101,22 @@ A new execution path, distinct from Backtest, that lets you evaluate a strategy 
 - A built-in expression evaluator substitutes the field values and the function results into every rule, evaluates each `IF` condition, and reports which rules matched.
 - Results are rendered in a side panel with four sections: a **parameters table**, a **rules list** (matched vs. not matched), an **errors list** (if any), and the **strategic code interpretation** produced by the parser.
 
+### Saved Signal Records (NEW in 2.3.0)
+A library of hypothetical signal records that you build once and reuse every time you run a strategy.
+
+- **Why** — instead of typing the same `FIELD(n)` values over and over every time you press F5, you save them once with a name, then pick them with one click on every subsequent run.
+- **Three commands** in the Command Palette and the editor context menu (group `Records`):
+  - `GMO: ساخت رکورد سیگنال` — create a new record. The flow walks through every `FIELD(0)`…`FIELD(10)` with the same QuickPick/InputBox UI and validation used by Run Strategy.
+  - `GMO: ویرایش رکورد سیگنال` — pick a record, then re-prompt with the current values pre-filled as defaults.
+  - `GMO: حذف رکورد سیگنال` — pick a record, confirm, delete.
+- **F5 choice step** — when you press F5 and at least one record is saved, a QuickPick asks:
+  - `ورود مقادیر جدید` — proceed with the original per-field prompts.
+  - `استفاده از رکورد ذخیره‌شده` — pick a record from a list; each item shows its name, total field count, and a one-line summary of the `FIELD(n)` values that the active strategy actually uses. Selecting a record runs the strategy against that record's values immediately.
+- **Inline delete button** — every record in the F5 picker has a trash icon button on the right. Clicking it asks for confirmation, deletes the record, and re-opens the picker so you can continue.
+- **Save-after-run prompt** — when you choose `ورود مقادیر جدید` and the strategy finishes running, the extension asks whether you'd like to save the values you just entered as a new record. Declining keeps the run as a one-off.
+- **Result panel banner + input table** — the result panel shows a banner with the saved record's name (when applicable) and a new `📥 مقادیر ورودی FIELD` table that renders every `FIELD(n)` value used in the run, alongside its name and description.
+- **Storage** — records are stored globally in `context.globalState` (key `gmo.signalRecords.v1`, schema version `1`), so they persist across workspaces and projects on the same machine. A record you build for one strategy is immediately available when you open another `.gmo` file anywhere.
+
 ### One-Click Backtesting
 - Run your strategy against historical market data directly from VS Code
 - Choose between 30-day or 60-day test windows

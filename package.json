@@ -2,7 +2,7 @@
   "name": "gmo-strategy",
   "displayName": "GMO Strategy Language",
   "description": "GMO Strategy language support (Strategy Hub + simulation execution)",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "icon": "icon.png",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {
@@ -35,7 +35,6 @@
     "طلا",
     "استراتژی",
     "معاملات",
-    "شبیه سازی",
     "مخزن"
   ],
   "activationEvents": [
@@ -46,6 +45,9 @@
     "onCommand:gmo.logout",
     "onCommand:gmo.formatDocument",
     "onCommand:gmo.refreshDiagnostics",
+    "onCommand:gmo.records.create",
+    "onCommand:gmo.records.edit",
+    "onCommand:gmo.records.delete",
     "onView:gmoHubView",
     "onCommand:gmo.hub.refresh",
     "onCommand:gmo.hub.openStrategy",
@@ -95,7 +97,7 @@
       "gmoHubContainer": [
         {
           "id": "gmoHubView",
-          "name": "استراتژی‌ها",
+          "name": "Strategy",
           "icon": "media/gmo-hub-icon.svg",
           "contextualTitle": "GMO Strategy Hub"
         }
@@ -179,6 +181,24 @@
         "title": "GMO: Run Strategy",
         "category": "GMO",
         "icon": "$(play)"
+      },
+      {
+        "command": "gmo.records.create",
+        "title": "GMO: Create Signal Records",
+        "category": "GMO Records",
+        "icon": "$(add)"
+      },
+      {
+        "command": "gmo.records.edit",
+        "title": "GMO: Edit Signal Records",
+        "category": "GMO Records",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "gmo.records.delete",
+        "title": "GMO: Delete Signal Records",
+        "category": "GMO Records",
+        "icon": "$(trash)"
       }
     ],
     "menus": {
@@ -244,6 +264,21 @@
         },
         {
           "when": "editorLangId == gmo",
+          "command": "gmo.records.create",
+          "group": "2_records@1"
+        },
+        {
+          "when": "editorLangId == gmo",
+          "command": "gmo.records.edit",
+          "group": "2_records@2"
+        },
+        {
+          "when": "editorLangId == gmo",
+          "command": "gmo.records.delete",
+          "group": "2_records@3"
+        },
+        {
+          "when": "editorLangId == gmo",
           "command": "gmo.runStrategy",
           "group": "navigation@2"
         }
@@ -286,6 +321,18 @@
         },
         {
           "command": "gmo.runStrategy",
+          "when": "editorLangId == gmo"
+        },
+        {
+          "command": "gmo.records.create",
+          "when": "editorLangId == gmo"
+        },
+        {
+          "command": "gmo.records.edit",
+          "when": "editorLangId == gmo"
+        },
+        {
+          "command": "gmo.records.delete",
           "when": "editorLangId == gmo"
         }
       ]
@@ -431,7 +478,11 @@
       "editor.tokenColorCustomizations": {
         "textMateRules": [
           {
-            "scope": "comment.line.double-slash.gmo",
+            "scope": [
+              "comment.line.double-slash.gmo",
+              "comment.line.number-sign.gmo",
+              "comment.line.rem.gmo"
+            ],
             "settings": {
               "foreground": "#8a94a3",
               "fontStyle": "italic"
@@ -505,7 +556,10 @@
             }
           },
           {
-            "scope": "string.quoted.single.gmo",
+            "scope": [
+              "string.quoted.single.gmo",
+              "string.quoted.double.gmo"
+            ],
             "settings": {
               "foreground": "#6b4f2e"
             }
@@ -531,7 +585,7 @@
   "scripts": {
     "package": "vsce package",
     "publish": "vsce publish",
-    "lint": "node -c extension.js && node -c formatter.js && node -c parser.js && node -c codes.js && node -c definition-provider.js && node -c hover-provider.js && node -c reference-provider.js && node -c rename-provider.js && node -c diagnostic-provider.js && node -c completion-provider.js && node -c code-action-provider.js && node -c document-symbol-provider.js && node -c folding-provider.js && node -c signature-help-provider.js && node -c inlay-hints-provider.js && node -c hub/hub-constants.js && node -c hub/hub-errors.js && node -c hub/hub-client.js && node -c hub/hub-cache.js && node -c hub/hub-session.js && node -c views/hub-tree-provider.js && node -c commands/_helpers.js && node -c commands/hub-refresh.js && node -c commands/hub-open-strategy.js && node -c commands/hub-save-to-hub.js && node -c commands/hub-refresh-from-hub.js && node -c commands/hub-disconnect.js && node -c commands/hub-show-details.js"
+    "lint": "node -c extension.js && node -c formatter.js && node -c parser.js && node -c codes.js && node -c providers/definition-provider.js && node -c providers/hover-provider.js && node -c providers/reference-provider.js && node -c providers/rename-provider.js && node -c providers/diagnostic-provider.js && node -c providers/completion-provider.js && node -c providers/code-action-provider.js && node -c providers/document-symbol-provider.js && node -c providers/folding-provider.js && node -c providers/signature-help-provider.js && node -c providers/inlay-hints-provider.js && node -c hub/hub-constants.js && node -c hub/hub-errors.js && node -c hub/hub-client.js && node -c hub/hub-cache.js && node -c hub/hub-session.js && node -c views/hub-tree-provider.js && node -c commands/_helpers.js && node -c commands/hub-refresh.js && node -c commands/hub-open-strategy.js && node -c commands/hub-save-to-hub.js && node -c commands/hub-refresh-from-hub.js && node -c commands/hub-disconnect.js && node -c commands/hub-show-details.js && node -c commands/records-commands.js && node -c strategy/strategy-constants.js && node -c strategy/strategy-fields.js && node -c strategy/strategy-records.js && node -c strategy/strategy-runner.js && node -c strategy/strategy-evaluator.js"
   },
   "devDependencies": {
     "@types/vscode": "^1.80.0"

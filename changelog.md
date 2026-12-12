@@ -7,6 +7,83 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## 🎉 [2.3.0] — 2026-12-13
+
+A focused release that adds **saved signal records** to the Run Strategy flow. You can now build a library of hypothetical signal records once and reuse them every time you press F5, instead of re-typing the same `FIELD(n)` values over and over. Three new commands in the Command Palette let you **create**, **edit**, and **delete** records, and the F5 prompt itself gained a choice step that lets you pick between "enter new values" and "use a saved record" with one click. A delete button is also available inline on every record item in the picker.
+
+### ✨ Added — Saved Signal Records Library
+
+The Run Strategy (F5) flow now begins with a QuickPick that asks:
+
+- **ورود مقادیر جدید** — proceed with the existing behavior: prompt for every `FIELD(n)` used in the strategy, one by one, with type-aware validation.
+- **استفاده از رکورد ذخیره‌شده** — show every saved record as a QuickPick item. Each item displays its name, total field count, and a one-line summary of the `FIELD(n)` values that the active strategy actually uses (e.g. `SIGNAL=GREEN | CONFIDENCE=75 | PRICE=5000000`). Picking a record runs the strategy against that record's values immediately — no per-field prompts.
+
+When no record has been saved yet, the choice step is skipped and the original flow runs directly, so existing users see no behavior change on first use.
+
+### ✨ Added — Inline Delete Button in the Record Picker
+
+Each record in the F5 picker has a **trash** icon button on the right. Clicking it asks for confirmation, deletes the record, and re-opens the picker with the remaining records so you can continue without losing your place. The picker uses `vscode.window.createQuickPick` so the button event is captured reliably across VS Code versions.
+
+### ✨ Added — Save-After-Run Prompt
+
+When you choose **ورود مقادیر جدید** and the strategy finishes running, the extension asks whether you'd like to save the values you just entered as a new record. If you accept, you give the record a name and it's stored alongside the rest. If you decline, nothing is added — perfect for one-off test runs.
+
+### ✨ Added — Missing-Field Handling for Saved Records
+
+A subtle but important edge case: a saved record may not contain every `FIELD(n)` that a *different* strategy uses. For example, you might build a record against a strategy that uses `SIGNAL`, `CONFIDENCE`, and `PRICE`, then later open a new strategy that also references `FACTOR` — your saved record has no `FACTOR` value. Previously, the extension silently fell back to the field's hardcoded default, which could produce misleading rule-evaluation results.
+
+In 2.3.0, when you choose **استفاده از رکورد ذخیره‌شده** in the F5 picker, the extension now:
+
+1. **Detects missing fields** by comparing the `FIELD(n)` indices actually referenced in the active strategy against the indices stored in the picked record.
+2. **If any are missing**, shows an information message listing them (e.g. *"رکورد «test» شامل این فیلدهای استفاده‌شده در استراتژی نیست: FIELD(8) (FACTOR)"*) and then walks you through the same InputBox / QuickPick prompt that the original Run Strategy flow uses, so each missing value is collected with full type-aware validation (number, date, time, enum, free string).
+3. **Merges** the freshly entered values into the field-value map used for this run, so the strategy executes against the complete set.
+4. **Asks how to persist** the newly entered values, with three options:
+
+   - **«ذخیره به‌عنوان رکورد جدید»** — creates a brand-new record that contains *every* value from the original record plus the newly entered ones. A name input is shown with a suggested default of `<original name> (افزوده‌شده)`. The new record's id and name replace the banner info shown in the result panel, so the run is correctly attributed to the new record.
+   - **«بروزرسانی رکورد فعلی»** — overwrites the picked record's `values` map with the merged set (original values + the new ones), keeping its id and name unchanged. Useful when you want the original record to be a permanently complete record going forward.
+   - **«بدون ذخیره»** — the run proceeds with the merged values but nothing is persisted; the saved record is left untouched. Good for one-off test scenarios where you don't want to mutate your library.
+
+   In all three cases, the strategy run itself is **not** interrupted — execution continues with the complete set of field values, so the result panel and rule evaluation are accurate.
+
+The merge logic lives in a new `promptPersistMissingValues(context, originalRecord, missingValues)` helper in `strategy/strategy-runner.js`, which is exported alongside the other records helpers so it can be unit-tested in isolation.
+
+### ✨ Added — Three New Commands
+
+Three new commands are registered under the **GMO Records** category and exposed in both the Command Palette and the editor context menu (group `2_records`) for `.gmo` files:
+
+- **`gmo.records.create`** — `GMO: Create Signal Records` — prompts for a name, then walks through every `FIELD(0)`…`FIELD(10)` with the same QuickPick/InputBox UI and validation used by Run Strategy, then saves the record.
+- **`gmo.records.edit`** — `GMO: Edit Signal Records` — pick a record, then re-prompt for name and every field with the current values pre-filled as defaults.
+- **`gmo.records.delete`** — `GMO: Delete Signal Records` — pick a record, confirm, and delete.
+
+### ✨ Added — Result Panel: Record Banner + Input Field Values Table
+
+The strategy-run result panel gained two new sections:
+
+- A **banner at the top** shows the name of the saved record when the run was executed against one (e.g. `🗄 اجرا با رکورد ذخیره‌شده: سیگنال تستی صعودی قوی`).
+- A new **📥 مقادیر ورودی FIELD** table renders every `FIELD(n)` value used in the run — index, name, value, and description — so you can see exactly what was fed into the evaluator, whether the values came from a saved record or from manual entry.
+
+### 🛠️ Changed — Storage Scope
+
+Records are stored in `context.globalState` under the key `gmo.signalRecords.v1` with schema version `1`. This is a **global** scope: records persist across workspaces and projects on the same machine, so a record you build for one strategy is immediately available when you open another `.gmo` file anywhere.
+
+### 🛠️ Changed — Lint Script
+
+The `npm run lint` script now also syntax-checks the four strategy/* files and the new `commands/records-commands.js`, so any future regression in those modules is caught locally before packaging.
+
+### 📦 Files Added / Changed
+
+| File | Status |
+|---|---|
+| `strategy/strategy-records.js` | **new** — CRUD + storage for saved records |
+| `commands/records-commands.js` | **new** — create / edit / delete commands |
+| `strategy/strategy-runner.js` | modified — F5 choice prompt, use-saved-record flow, save-after-run prompt, missing-field detection + persist prompt (`promptPersistMissingValues`), result panel banner + input table |
+| `extension.js` | modified — registers the three new commands |
+| `package.json` | modified — version bump, new commands, activationEvents, editor/context + commandPalette menus, updated lint script |
+| `changelog.md` | modified — 2.3.0 entry |
+| `readme.md` | modified — Saved Signal Records section |
+
+---
+
 ## 🎉 [2.2.0] — 2026-12-07
 
 A focused release that closes three long-standing bugs in strategy execution and ships three user-experience refinements to the **Run Strategy** flow and field tooltips. The `LAST_DATETIME` function now correctly applies its time offset, the time-offset units `M` / `H` / `D` are no longer misdiagnosed as undefined parameters, and the previously stale `User-Agent` header has been refreshed. On top of these fixes, the strategy-run result panel gained a **boolean-evaluation line** that shows exactly which sub-conditions passed or failed, the `FIELD(9)` (TRADERS) QuickPick now labels each option with its sentiment strength, and the hover tooltips for `FIELD(6)`…`FIELD(10)` have been expanded to include their full value meanings.

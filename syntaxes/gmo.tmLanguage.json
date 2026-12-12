@@ -3,6 +3,7 @@
   "name": "GMO Strategy",
   "scopeName": "source.gmo",
   "patterns": [
+    { "include": "#strings" },
     { "include": "#comments" },
     { "include": "#keywords" },
     { "include": "#signals" },
@@ -10,7 +11,6 @@
     { "include": "#functions" },
     { "include": "#variables" },
     { "include": "#numbers" },
-    { "include": "#strings" },
     { "include": "#operators" }
   ],
   "repository": {
@@ -19,6 +19,14 @@
         {
           "name": "comment.line.double-slash.gmo",
           "match": "//.*$"
+        },
+        {
+          "name": "comment.line.number-sign.gmo",
+          "match": "#.*$"
+        },
+        {
+          "name": "comment.line.rem.gmo",
+          "match": "\\bREM\\b.*$"
         }
       ]
     },
@@ -91,7 +99,24 @@
         {
           "name": "string.quoted.single.gmo",
           "begin": "'",
-          "end": "'"
+          "end": "'",
+          "patterns": [
+            {
+              "name": "constant.character.escape.gmo",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.double.gmo",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.gmo",
+              "match": "\\\\."
+            }
+          ]
         }
       ]
     },

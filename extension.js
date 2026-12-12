@@ -41,6 +41,13 @@ const { hubRefreshFromHub } = require('./commands/hub-refresh-from-hub');
 const { hubDisconnect } = require('./commands/hub-disconnect');
 const { hubShowDetails } = require('./commands/hub-show-details');
 
+// ===== Records Manager (مدیریت رکوردهای سیگنال فرضی — جدید در ۲.۳.۰) =====
+const {
+  recordsCreateCommand,
+  recordsEditCommand,
+  recordsDeleteCommand,
+} = require('./commands/records-commands');
+
 // ===== Strategy Runner (اجرای استراتژی) =====
 const { runStrategyCommand } = require('./strategy/strategy-runner');
 
@@ -476,7 +483,7 @@ function activate(context) {
       const meta = hubSession.get(editor.document.uri.toString());
       if (meta) {
         hubStatus.text = `$(cloud) Hub: ${meta.name} v${meta.version}`;
-        hubStatus.tooltip = 'این فایل به Hub متصل است';
+        hubStatus.tooltip = 'این فایل به مخزن کد متصل است';
         hubStatus.show();
       } else {
         hubStatus.hide();
@@ -708,6 +715,19 @@ function activate(context) {
         console.error('[GMO Strategy] runStrategy error:', err && err.message);
         vscode.window.showErrorMessage('خطا در اجرای استراتژی: ' + (err && err.message ? err.message : String(err)));
       }
+    })
+  );
+
+  // ===== Records Manager (مدیریت رکوردهای سیگنال فرضی — جدید در ۲.۳.۰) =====
+  context.subscriptions.push(
+    vscode.commands.registerCommand('gmo.records.create', function () {
+      return recordsCreateCommand(context);
+    }),
+    vscode.commands.registerCommand('gmo.records.edit', function () {
+      return recordsEditCommand(context);
+    }),
+    vscode.commands.registerCommand('gmo.records.delete', function () {
+      return recordsDeleteCommand(context);
     })
   );
 

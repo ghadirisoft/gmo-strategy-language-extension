@@ -4,6 +4,11 @@
 //   - استخراج ساختار سند (هدرها، PARAMETERS، RULES، توکن)
 //   - مکان‌یابی متغیرها، توابع، سیگنال‌ها و اکشن‌ها
 //   - قابل استفاده در: formatter، definition-provider، hover-provider
+//
+// تغییرات نسخه جدید:
+// - ⭐ پشتیبانی از # و REM به عنوان کامنت (علاوه بر //)
+//   دقیقاً مثل StripComments در وب
+// - ⭐ پشتیبانی از رشته‌های دوتایی ("...") در تشخیص کامنت
 // ============================================================
 
 'use strict';
@@ -49,20 +54,80 @@ const LOGICAL_OPS = ['AND', 'OR', 'NOT'];
 // ------------------------------------------------------------
 
 /**
- * جدا کردن کامنت از کد، با احترام به رشته‌های تک‌کوتیشنی.
+ * جدا کردن کامنت از کد، با احترام به رشته‌های تک‌کوتیشنی و دوتایی.
+ * 
+ * کامنت‌های پشتیبانی‌شده:
+ *   - // (اسلش دوگانه)
+ *   - # (هش)
+ *   - REM (فقط به عنوان کلمه مستقل، نه REMARK)
+ * 
+ * رشته‌های داخل کوتیشن ('...' و "...") نادیده گرفته می‌شوند،
+ * یعنی # یا // یا REM داخل رشته‌ها به عنوان کامنت در نظر گرفته نمی‌شود.
+ * 
  * @param {string} line
  * @returns {{ code: string, comment: string }}
  */
 function splitLineComment(line) {
-  let inString = false;
-  for (let i = 0; i < line.length - 1; i++) {
-    const ch = line[i];
-    if (ch === "'") {
-      inString = !inString;
-    } else if (!inString && ch === '/' && line[i + 1] === '/') {
+  if (!line) return { code: '', comment: '' };
+
+  let i = 0;
+  const n = line.length;
+  let insideSingleQuote = false;
+  let insideDoubleQuote = false;
+
+  while (i < n) {
+    const c = line[i];
+
+    // ─── مدیریت کوتیشن‌ها ───
+    if (c === "'" && !insideDoubleQuote) {
+      insideSingleQuote = !insideSingleQuote;
+      i++;
+      continue;
+    }
+
+    if (c === '"' && !insideSingleQuote) {
+      insideDoubleQuote = !insideDoubleQuote;
+      i++;
+      continue;
+    }
+
+    // ─── اگر داخل رشته هستیم، ادامه بده ───
+    if (insideSingleQuote || insideDoubleQuote) {
+      i++;
+      continue;
+    }
+
+    // ─── بررسی // (اسلش دوگانه) ───
+    if (c === '/' && i + 1 < n && line[i + 1] === '/') {
       return { code: line.slice(0, i), comment: line.slice(i) };
     }
+
+    // ─── بررسی # (هش) ───
+    if (c === '#') {
+      return { code: line.slice(0, i), comment: line.slice(i) };
+    }
+
+    // ─── بررسی REM (فقط به عنوان کلمه مستقل) ───
+    if ((c === 'R' || c === 'r') && i + 2 < n) {
+      const next1 = line[i + 1];
+      const next2 = line[i + 2];
+      if ((next1 === 'E' || next1 === 'e') &&
+          (next2 === 'M' || next2 === 'm')) {
+        // مرز قبل: i == 0 یا کاراکتر قبلی حرف/رقم/زیرخط نباشد
+        const prev = i > 0 ? line[i - 1] : '';
+        const beforeOk = (i === 0) || !/[A-Za-z0-9_]/.test(prev);
+        // مرز بعد: i+3 >= n یا کاراکتر بعدی حرف/رقم/زیرخط نباشد
+        const after = i + 3 < n ? line[i + 3] : '';
+        const afterOk = (i + 3 >= n) || !/[A-Za-z0-9_]/.test(after);
+        if (beforeOk && afterOk) {
+          return { code: line.slice(0, i), comment: line.slice(i) };
+        }
+      }
+    }
+
+    i++;
   }
+
   return { code: line, comment: '' };
 }
 
