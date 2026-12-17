@@ -19,7 +19,7 @@ async function hubSaveToHub(deps) {
 
   const editor = vscode.window.activeTextEditor;
   if (!editor || editor.document.languageId !== 'gmo') {
-    vscode.window.showWarningMessage('فایل فعال GMO نیست.');
+    vscode.window.showWarningMessage('📄 پسوند فایل معتبر نیست!');
     return;
   }
 
@@ -29,7 +29,7 @@ async function hubSaveToHub(deps) {
   const meta = session.get(uriStr);
   if (!meta) {
     vscode.window.showWarningMessage(
-      'این فایل از مخزن نیامده است. برای ذخیره به مخزن، ابتدا از نوارکناری باز کنید.'
+      '🔌 این فایل از مخزن نیامده است. برای ذخیره به مخزن، ابتدا از نوارکناری باز کنید.'
     );
     return;
   }
@@ -53,7 +53,7 @@ async function hubSaveToHub(deps) {
   const result = await vscode.window.withProgress(
     {
       location: vscode.ProgressLocation.Notification,
-      title: `در حال ذخیره ${meta.name} در Hub...`,
+      title: `📡 ${meta.name} در حال ذخیره استراتژی در مخزن کد `,
       cancellable: false,
     },
     async (progress) => {
@@ -87,7 +87,7 @@ async function hubSaveToHub(deps) {
     if (metaEntry) metaEntry.version = newVersion;
 
     const action = await vscode.window.showInformationMessage(
-      `✅ ${meta.name} در Hub ذخیره شد (نسخه ${newVersion}). بک‌تست اجرا شد.`,
+      `📊 ${meta.name} در مخزن کد ذخیره شد (نسخه ${newVersion}). بک‌تست اجرا شد.`,
       'مشاهده آمار'
     );
     if (action === 'مشاهده آمار') {
@@ -97,7 +97,7 @@ async function hubSaveToHub(deps) {
     }
   } else {
     vscode.window.showInformationMessage(
-      `✅ ${meta.name} در Hub ذخیره شد (فقط توضیحات تغییر کرد).`
+      `✅ ${meta.name} در مخزن کد ذخیره شد (فقط توضیحات تغییر کرد).`
     );
   }
 

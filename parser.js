@@ -220,6 +220,9 @@ function parseDocument(text) {
     strategyName: null,
     strategyVersion: null,
     lines, // برای دسترسی سریع
+    orphans: [], // ⭐ خطوط ناشناخته — قبلاً بی‌صدا نادیده گرفته می‌شدند،
+                 // حالا به‌عنوان orphan گزارش می‌شوند تا diagnostic-provider
+                 // بتواند آن‌ها را به‌عنوان خطا علامت‌بندی کند.
   };
 
   let section = null; // 'parameters' | 'rules' | null
@@ -321,7 +324,11 @@ function parseDocument(text) {
       continue;
     }
 
-    // (خطوط ناشناخته نادیده گرفته می‌شوند)
+    // ⭐ خط ناشناخته — قبلاً بی‌صدا نادیده گرفته می‌شد.
+    // حالا به‌عنوان orphan گزارش می‌شود تا diagnostic-provider بتواند
+    // آن را به‌عنوان خطا علامت‌بندی کند. این کاراکترهای اشتباه (مثل `،
+    // کاراکترهای کنترلی، یا متن نامعتبر داخل PARAMETERS) را شامل می‌شود.
+    result.orphans.push({ line: i, code: trimmed });
   }
 
   return result;

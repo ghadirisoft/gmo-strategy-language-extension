@@ -82,7 +82,7 @@
       "patterns": [
         {
           "name": "variable.other.gmo",
-          "match": "\\b(SIGNAL|CONFIDENCE|PRICE|GMOML|MARKET|FACTOR|DATETIME|TRADERS|PIVOTPOINT)\\b"
+          "match": "\\b(SIGNAL|CONFIDENCE|PRICE|GMOML|MARKET|FACTOR|DATETIME|TRADERS|PIVOTPOINT|DIFFRS1|DIFFRS1_PCT)\\b"
         }
       ]
     },

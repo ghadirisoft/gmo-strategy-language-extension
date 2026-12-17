@@ -6,6 +6,16 @@
 //   - جلوگیری از circular dependency بین diagnostic-provider و code-action-provider
 //   - منبع واحد حقیقت برای کدهای خطا
 //   - استفاده در Quick Fix برای نگاشت دقیق
+//
+// کدهای موجود:
+//   ساختاری:        missing-end, missing-strategy, missing-version,
+//                   invalid-version, invalid-token, token-block-without-token
+//   پارامترها:      undefined-param, duplicate-param, invalid-param-name,
+//                   empty-param-expr, orphan-line
+//   قوانین:         unknown-function, missing-g, invalid-last-datetime,
+//                   invalid-action-args, missing-arrow, missing-signal,
+//                   missing-action, duplicate-source
+//   هشدارها:        gmoml-conflict, market-conflict, unreachable-rule
 // ============================================================
 
 'use strict';
@@ -28,6 +38,7 @@ module.exports = {
   CODE_DUPLICATE_PARAM: 'duplicate-param',
   CODE_INVALID_PARAM_NAME: 'invalid-param-name',
   CODE_EMPTY_PARAM_EXPR: 'empty-param-expr',
+  CODE_ORPHAN_LINE: 'orphan-line',
 
   // ----------------------------------------------------------
   // قوانین
@@ -39,6 +50,7 @@ module.exports = {
   CODE_MISSING_ARROW: 'missing-arrow',
   CODE_MISSING_SIGNAL: 'missing-signal',
   CODE_MISSING_ACTION: 'missing-action',
+  CODE_DUPLICATE_SOURCE: 'duplicate-source',
 
   // ----------------------------------------------------------
   // هشدارها (Warning)

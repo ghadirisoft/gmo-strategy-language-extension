@@ -21,15 +21,16 @@
 //     11. تابع ناشناخته در RULES
 //     12. LAST_DATETIME با value نامعتبر
 //     13. BUY/SELL بدون واحد G
-//     14. آرگومان‌های نامعتبر BUY/SELL (ساختار source:value)  ← جدید
+//     14. آرگومان‌های نامعتبر BUY/SELL (ساختار source:value)
 //     15. قانون بدون ->
 //     16. قانون بدون سیگنال
 //     17. قانون بدون اکشن
+//     18. منبع تکراری در BUY/SELL  ← جدید در 2.3.1
 //
 //   هشدارها:
-//     18. GmoML متناقض با نوع سیگنال
-//     19. MARKET متناقض با نوع سیگنال
-//     20. قانون غیرقابل‌دسترس (بعد از یک قانون بدون شرط برای همان سیگنال)
+//     19. GmoML متناقض با نوع سیگنال
+//     20. MARKET متناقض با نوع سیگنال
+//     21. قانون غیرقابل‌دسترس (بعد از یک قانون بدون شرط برای همان سیگنال)
 // ============================================================
 
 'use strict';
@@ -37,6 +38,7 @@
 const vscode = require('vscode');
 const parser = require('../parser');
 const C = require('../codes');
+const { parseActionArgs } = require('../action-args');
 
 // ------------------------------------------------------------
 // کمک‌تابع: ساخت Diagnostic با code
@@ -68,62 +70,6 @@ function wordRange(document, line, col, len) {
   const safeCol = Math.max(0, Math.min(col, lineLen));
   const safeEnd = Math.max(safeCol, Math.min(col + len, lineLen));
   return new vscode.Range(line, safeCol, line, safeEnd);
-}
-
-// ------------------------------------------------------------
-// کمک‌تابع: تجزیهٔ آرگومان‌های BUY/SELL
-//   ورودی: محتوای داخل پرانتز (بدون پرانتز)
-//   خروجی: آرایه‌ای از { raw, source, value, hasColon, colons, error }
-//     error: null | 'multiple-colons' | 'empty-source' | 'empty-value'
-// ------------------------------------------------------------
-function parseActionArgs(argsText) {
-  const result = [];
-  if (!argsText || !argsText.trim()) return result;
-
-  // جدا کردن با کاما در سطح بالا (نه داخل رشته)
-  const parts = [];
-  let current = '';
-  let inString = false;
-  for (let i = 0; i < argsText.length; i++) {
-    const ch = argsText[i];
-    if (ch === "'") inString = !inString;
-    if (ch === ',' && !inString) {
-      parts.push(current);
-      current = '';
-    } else {
-      current += ch;
-    }
-  }
-  if (current.length > 0 || parts.length > 0) {
-    parts.push(current);
-  }
-
-  for (const rawPart of parts) {
-    const raw = rawPart.trim();
-    if (!raw) continue;
-
-    const colons = (raw.match(/:/g) || []).length;
-    let error = null;
-    let source = null;
-    let value = raw;
-
-    if (colons > 1) {
-      error = 'multiple-colons';
-    } else if (colons === 1) {
-      const idx = raw.indexOf(':');
-      source = raw.slice(0, idx).trim();
-      value = raw.slice(idx + 1).trim();
-      if (!source) {
-        error = 'empty-source';
-      } else if (!value) {
-        error = 'empty-value';
-      }
-    }
-
-    result.push({ raw, source, value, hasColon: colons === 1, colons, error });
-  }
-
-  return result;
 }
 
 // ------------------------------------------------------------
@@ -302,6 +248,25 @@ function registerDiagnosticProvider(context) {
     }
 
     // ==========================================================
+    // بخش ۲b: خطوط orphan (ناشناخته)
+    // ==========================================================
+    // پارسر خطوطی که داخل PARAMETERS هستند ولی الگوی NAME = expr را
+    // ندارند (مثلاً یک کاراکتر ` اشتباه، یا متن نامعتبر)، و همچنین
+    // خطوط خارج از هر بخش که هدر/section marker/END نیستند، را به‌عنوان
+    // orphan گزارش می‌کند. قبلاً این خطوط بی‌صدا نادیده گرفته می‌شدند
+    // و کاربر هیچ خطایی نمی‌دید — حالا به‌عنوان Error علامت‌بندی می‌شوند.
+    for (const orphan of parsed.orphans) {
+      diags.push(
+        mkDiag(
+          fullLineRange(document, orphan.line),
+          'خط ناشناخته در استراتژی: «' + orphan.code + '». این خط حذف شود یا به فرمت صحیح نوشته شود (داخل PARAMETERS: NAME = expr).',
+          vscode.DiagnosticSeverity.Error,
+          C.CODE_ORPHAN_LINE
+        )
+      );
+    }
+
+    // ==========================================================
     // بخش ۳: قوانین
     // ==========================================================
 
@@ -375,7 +340,7 @@ function registerDiagnosticProvider(context) {
       const hasCondition = !!ifMatch;
 
       // --------------------------------------------------------
-      // ۲۰. هشدار unreachable
+      // ۲۱. هشدار unreachable
       // --------------------------------------------------------
       if (signalName && parser.isSignal(signalName)) {
         if (seenUnconditional.has(signalName)) {
@@ -534,10 +499,89 @@ function registerDiagnosticProvider(context) {
             );
           }
         }
+
+        // --------------------------------------------------
+        // ۱۸ (جدید در 2.3.1). منبع تکراری در BUY/SELL
+        // --------------------------------------------------
+        // اگر یک منبع (مثلاً GREEN) بیش از یک‌بار در همان BUY(...) یا
+        // SELL(...) ذکر شده باشد، Error می‌گیریم. Quick Fix مرتبط،
+        // موارد تکراری را با جمع مقادیر ادغام می‌کند (مثلاً
+        // BUY(GREEN:1G,GREEN:1G) به BUY(GREEN:2G) تبدیل می‌شود).
+        //
+        // فقط آرگومان‌هایی که source قابل‌استخراج دارند (دقیقاً یک «:»
+        // و source غیرخالی) در این بررسی مشارکت می‌کنند. آرگومان‌های
+        // بدون source یا با ساختار نامعتبر، قبلاً توسط قانون ۱۴
+        // (invalid-action-args) علامت‌گذاری شده‌اند.
+        //
+        // مقایسه source به‌صورت case-insensitive است (GREEN با green
+        // یکسان در نظر گرفته می‌شود).
+        const seenSources = new Map(); // upperSource -> firstArg
+        const duplicateSources = []; // argهای تکراری (با حفظ ترتیب وقوع)
+        for (const arg of parsedArgs) {
+          if (!arg.source) continue;
+          const upper = arg.source.toUpperCase();
+          if (seenSources.has(upper)) {
+            duplicateSources.push({ arg, first: seenSources.get(upper) });
+          } else {
+            seenSources.set(upper, arg);
+          }
+        }
+
+        if (duplicateSources.length > 0) {
+          // محاسبهٔ range کل فراخوانی BUY(...) / SELL(...)
+          const callStartInLine = lineText.indexOf(am[0]);
+          const callStart = Math.max(0, callStartInLine);
+          const callEnd = callStart + am[0].length;
+          const callRange = new vscode.Range(
+            rule.line,
+            callStart,
+            rule.line,
+            callEnd
+          );
+
+          // فهرست یکتای نام‌های تکراری برای پیام خطا
+          const dupNames = [];
+          const seenNames = new Set();
+          for (const dup of duplicateSources) {
+            const name = dup.arg.source;
+            if (!seenNames.has(name.toUpperCase())) {
+              seenNames.add(name.toUpperCase());
+              dupNames.push(name);
+            }
+          }
+
+          // پیام: یک تکراری یا چندتایی؟
+          let msg;
+          if (dupNames.length === 1) {
+            msg =
+              actionName +
+              ': منبع «' +
+              dupNames[0] +
+              '» تکرار شده است. هر منبع باید یک‌بار ذکر شود — ' +
+              'Quick Fix موارد تکراری را با جمع مقادیر ادغام می‌کند ' +
+              '(مثلاً BUY(GREEN:1G,GREEN:1G) → BUY(GREEN:2G)).';
+          } else {
+            msg =
+              actionName +
+              ': منابع تکراری: ' +
+              dupNames.map((n) => '«' + n + '»').join('، ') +
+              '. هر منبع باید یک‌بار ذکر شود — ' +
+              'Quick Fix موارد تکراری را با جمع مقادیر ادغام می‌کند.';
+          }
+
+          diags.push(
+            mkDiag(
+              callRange,
+              msg,
+              vscode.DiagnosticSeverity.Error,
+              C.CODE_DUPLICATE_SOURCE
+            )
+          );
+        }
       }
 
       // --------------------------------------------------------
-      // ۱۸. هشدار GmoML متناقض (فقط اگر پارامتر GMOML تعریف شده باشد)
+      // ۱۹. هشدار GmoML متناقض (فقط اگر پارامتر GMOML تعریف شده باشد)
       // --------------------------------------------------------
       if (hasCondition && paramNamesUpper.has('GMOML') && signalName) {
         const gmomlMatch = /\bGMOML\b\s*=\s*([0-4])/i.exec(conditionText);
@@ -566,7 +610,7 @@ function registerDiagnosticProvider(context) {
       }
 
       // --------------------------------------------------------
-      // ۱۹. هشدار MARKET متناقض
+      // ۲۰. هشدار MARKET متناقض
       // --------------------------------------------------------
       if (hasCondition && paramNamesUpper.has('MARKET') && signalName) {
         const marketMatch = /\bMARKET\b\s*=\s*(-?1)/.exec(conditionText);
@@ -623,8 +667,16 @@ function registerDiagnosticProvider(context) {
   // ==========================================================
   // اجرای اولیه + رویدادها
   // ==========================================================
-  vscode.workspace.textDocuments.forEach((d) => {
-    if (d.languageId === 'gmo') updateDiagnostics(d);
+  // ⭐ بهبود ۲.۳.۱: اسکن اولیهٔ اسناد باز را به حالت غیرهمزمان
+  // (با setImmediate) می‌بریم تا تابع activate سریع‌تر برگردد.
+  // قبلاً این حلقه به‌صورت همزمان اجرا می‌شد و با چند فایل .gmo
+  // بزرگ باز، می‌توانست فعال‌سازی افزونه را در حالت دیباگ چند
+  // ثانیه طول بدهد و پیغام «Extension host did not start in 10
+  // seconds» را در VS Code trigger کند.
+  setImmediate(() => {
+    vscode.workspace.textDocuments.forEach((d) => {
+      if (d.languageId === 'gmo') updateDiagnostics(d);
+    });
   });
 
   context.subscriptions.push(
@@ -639,8 +691,11 @@ function registerDiagnosticProvider(context) {
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('gmo.diagnostics')) {
-        vscode.workspace.textDocuments.forEach((d) => {
-          if (d.languageId === 'gmo') updateDiagnostics(d);
+        // این هم غیرهمزمان تا event handler مسدود نشود.
+        setImmediate(() => {
+          vscode.workspace.textDocuments.forEach((d) => {
+            if (d.languageId === 'gmo') updateDiagnostics(d);
+          });
         });
       }
     })

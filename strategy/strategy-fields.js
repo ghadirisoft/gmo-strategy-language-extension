@@ -112,9 +112,17 @@ const FIELDS = [
     index: 10,
     name: 'PIVOTPOINT',
     type: FIELD_TYPES.NUMBER,
-    description: 'فاصله قیمت از PivotPoint (مثبت=بالاتر، منفی=پایین‌تر)',
+    description: 'فاصله قیمت از پایه سطوح‌محوری (مثبت=بالاتر، منفی=پایین‌تر)',
     defaultValue: '0',
     placeholder: '-10 تا 10',
+  },
+  {
+    index: 11,
+    name: 'DIFFRS1',
+    type: FIELD_TYPES.NUMBER,
+    description: 'تفاضل سطح 1 سطوح‌محوری',
+    defaultValue: '0',
+    placeholder: 'مثلاً: 0',
   },
 ];
 

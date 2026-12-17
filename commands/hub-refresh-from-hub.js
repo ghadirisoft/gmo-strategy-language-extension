@@ -106,7 +106,7 @@ async function hubRefreshFromHub(deps, strategyArg) {
   );
 
   vscode.window.showInformationMessage(
-    `✅ ${data.name} v${data.version} از Hub بارگذاری شد.`
+    `✅ ${data.name} v${data.version} از مخزن کد بارگذاری شد.`
   );
 }
 

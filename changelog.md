@@ -7,6 +7,253 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## 🎉 [2.3.1] — 2026-12-13
+
+A multi-fix release that adds the new **`FIELD(11)` `DIFFRS1`** signal-record field across the entire extension surface, closes two pre-existing diagnostic bugs (missing `description` in InputBox prompts, and silent dropping of unrecognized lines by the parser), refreshes the `User-Agent` header to `2.3.1`, and **also fixes the "Extension host did not start in 10 seconds" warning that appeared when launching the extension under the VS Code debugger**. The signal record previously had 11 fields (`FIELD(0)`…`FIELD(10)`); the platform has now added a 12th field at the end — **«تفاضل سطح 1 سطوح محوری»** — and this release makes every layer of the extension aware of it. No existing strategies break: `FIELD(11)` is simply an additional field that strategies may now reference. The debug-startup fix is a pure development-experience improvement — it adds a `.vscode/launch.json` with `stopOnEntry: false`, defers the initial diagnostics scan and the Hub `load()` call past the activation tick, and wraps `activate()` in `try/catch` so any future activation failure surfaces with a full stack trace instead of the silent 10-second timeout. The release also adds a new **`duplicate-source`** diagnostic rule (with a one-click merge Quick Fix) that flags any `BUY(...)` / `SELL(...)` call naming the same source more than once — e.g. `BUY(GREEN:1G,GREEN:1G)` is auto-corrected to `BUY(GREEN:2G)` by summing the values.
+
+### 🐛 Fixed — Unrecognized Lines Now Flagged as `orphan-line` (was silently dropped)
+
+**The bug.** In `parser.js`, the main parse loop ended with the comment `// (خطوط ناشناخته نادیده گرفته می‌شوند)` — *"unknown lines are ignored"*. Concretely, when iterating lines inside `PARAMETERS:`, if a line did not match the regex `^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$`, the parser would `continue` past it without recording anything in `parsed.parameters`, `parsed.rules`, `parsed.headers`, or any other collection. The `diagnostic-provider.js` then iterated only over those parsed collections, so it never saw the orphan line at all and the user got **zero feedback** that anything was wrong.
+
+This is exactly what happened with this user-reported strategy, where a stray `` ` `` was typed at the end of the `PARAMETERS:` block:
+
+```
+PARAMETERS:
+        SIGNAL     = FIELD(0)
+        CONFIDENCE = FIELD(1)
+        ...
+        DIFFRS1    = FIELD(11)
+        `          ← stray backtick, silently ignored previously
+
+RULES:
+        SIGNAL = GREEN  -> BUY(1G) IF GMOML = 1 AND CONFIDENCE >= 30 AND CONFIDENCE < 45
+END
+```
+
+The strategy parsed as if the backtick was not there, ran without complaint, and the user had no way to know they had typed something invalid.
+
+**The fix.** The parser's silent-ignore fallthrough has been replaced with an explicit `orphans` collection:
+
+```js
+// parser.js — parseDocument now exposes orphan lines
+result.orphans = [];                          // new field
+// ...
+// (was: // (خطوط ناشناخته نادیده گرفته می‌شوند))
+result.orphans.push({ line: i, code: trimmed });
+```
+
+The `diagnostic-provider.js` then iterates `parsed.orphans` and emits an Error diagnostic for each one, with code `orphan-line`, message *«خط ناشناخته در استراتژی: . این خط حذف شود یا به فرمت صحیح نوشته شود (داخل PARAMETERS: NAME = expr).»*, and a range covering the full offending line.
+
+A matching Quick Fix was added to `code-action-provider.js` under the new code `orphan-line`: it deletes the entire orphan line (including its trailing newline, or the preceding newline if it's the last line of the document) so the user can clean up the strategy with one click.
+
+### What is now flagged as `orphan-line`
+
+Any line whose `code` part (after stripping `//`, `#`, and `REM` comments) is non-empty AND does not match any of these patterns:
+
+- A header line: `STRATEGY <name>`, `VERSION <value>`, `REVISION <value>`, `DESCRIPTION: <text>`, `PUBLISHER: <text>`, `TOKEN: <64-hex>`.
+- A section marker: `PARAMETERS:` or `RULES:`.
+- The `END` keyword.
+- Inside `PARAMETERS:`: a `NAME = expr` line where `NAME` matches `[A-Za-z_][A-Za-z0-9_]*`.
+- Inside `RULES:`: any non-empty line (rules are added unconditionally, so they are never flagged as orphans — malformed rules are caught by the existing `missing-arrow`, `missing-signal`, and `missing-action` checks instead).
+
+So the new check catches, for example:
+
+- Stray punctuation like `` ` ``, `~`, `!`, `@`, `#` is already a comment so it's stripped — but `?`, `$`, `%`, `^`, `&`, `*`, `(`, `)`, `-`, `+`, `=`, `[`, `]`, `{`, `}`, `|`, `\\`, `:`, `;`, `"`, `<`, `>`, `,`, `.`, `/` on a line by themselves.
+- Random text outside any section (e.g. `some random text here` between `VERSION` and `PARAMETERS:`).
+- A malformed parameter line whose left-hand side starts with a digit (e.g. `1VAR = FIELD(0)` — invalid identifier).
+- A malformed parameter line missing the `=` (e.g. `SIGNAL FIELD(0)`).
+- A parameter line with empty expression after `=` (e.g. `SIGNAL =`) — note this is distinct from the existing `empty-param-expr` check, which only fires when the parser successfully matches the `NAME =` prefix.
+
+### What is NOT flagged
+
+- Comments (`//`, `#`, `REM` and their inline variants) — stripped before the orphan check.
+- Blank / whitespace-only lines — skipped.
+- Token-block headers (`REVISION`, `PUBLISHER`, `DESCRIPTION`, `TOKEN`) in `VERSION token` strategies.
+- Any valid `NAME = expr` line inside `PARAMETERS:`.
+- Any non-empty line inside `RULES:` (covered by the rule-shape checks instead).
+
+### ✨ Added — `FIELD(11)` `DIFFRS1` (تفاضل سطح 1 سطوح محوری)
+
+The new field is registered everywhere `FIELD(n)` is interpreted:
+
+- **`strategy/strategy-fields.js`** — added the field definition:
+  ```js
+  {
+    index: 11,
+    name: 'DIFFRS1',
+    type: FIELD_TYPES.NUMBER,
+    description: 'تفاضل سطح 1 سطوح محوری',
+    defaultValue: '0',
+    placeholder: 'مثلاً: 0',
+  }
+  ```
+  This is the canonical source that every other module reads, so the Run Strategy prompter, the saved-records manager, the missing-field handling introduced in 2.3.0, and the result panel's input-table renderer all automatically pick up `FIELD(11)` without further changes.
+- **`providers/hover-provider.js`** — added `11: 'تفاضل سطح 1 سطوح محوری'` to `FIELD_INDEX_MEANINGS`, and added a new row `| 11 | تفاضل سطح 1 سطوح محوری |` to the FIELD hover tooltip's index table. The header line of that tooltip was updated from "۰ تا ۱۰" to "۰ تا ۱۱".
+- **`providers/completion-provider.js`** — added a new entry to `STANDARD_PARAMETERS`:
+  ```js
+  { name: 'DIFFRS1', expr: 'FIELD(11)', doc: 'تفاضل سطح 1 سطوح محوری' }
+  ```
+  Added `11: 'تفاضل سطح 1 سطوح محوری'` to the FIELD-index completion items shown inside `FIELD(...)` parentheses, and updated the `FIELD` function item's `doc` from "۰ تا ۱۰" to "۰ تا ۱۱".
+- **`providers/code-action-provider.js`** — the **"Add missing standard PARAMETERS"** quick-fix now also emits `DIFFRS1 = FIELD(11)` as the last line of the inserted PARAMETERS block, alongside the existing `PIVOTPOINT = FIELD(10)`.
+- **`syntaxes/gmo.tmLanguage.json`** — added `DIFFRS1` to the `variable.other.gmo` regex pattern, so the new field name gets the same syntax-highlighting color as the other field identifiers.
+- **`snippets/gmo.json`** — added a new dedicated snippet `Signal Field(DIFFRS1)` (prefix `gmo-signal-field-diffrs1`, body `FIELD(11)`, description «تفاضل سطح 1 سطوح محوری»). Also appended `DIFFRS1 = FIELD(11)` to the **Strategy Template** snippet (`gmo-strategy` prefix) and to the **Signal Record Fields Template** snippet (`gmo-signal-record` prefix), so the two templates now produce a complete 12-field PARAMETERS block out of the box.
+
+### ✨ Added — `duplicate-source` diagnostic + merge Quick Fix
+
+A new diagnostic rule catches the case where a single `BUY(...)` or `SELL(...)` action names the same source more than once. The language semantics intend each source to be named at most once per action, with the value being the amount to trade from that source — naming `GREEN` twice is almost always a typo (the user meant `BLUE` or `RED` for the second entry, or meant to combine them into `GREEN:2G`). Before this release, the only checks covering `BUY/SELL` arguments were structural (`invalid-action-args`) and unit (`missing-g`); neither looked at whether the *same source name* appeared more than once inside a single action call, so this strategy parsed cleanly and was sent to the simulator without any warning:
+
+```
+RULES:
+  SIGNAL = GREEN  -> BUY(GREEN:1G,GREEN:1G) IF GMOML = 1 AND CONFIDENCE >= 30
+```
+
+**The rule.** `duplicate-source` is emitted whenever two or more arguments inside the same `BUY(...)` / `SELL(...)` call share the same source name. The comparison is case-insensitive, so `BUY(green:1G,GREEN:1G)` is also flagged. The diagnostic range covers the **entire action call** (`BUY(GREEN:1G,GREEN:1G)`), so the user immediately sees the full context of the error and the Quick Fix has a clean range to replace.
+
+**The Quick Fix.** A matching Quick Fix is offered under the new code `duplicate-source`: it merges all duplicate occurrences of each source into a single argument whose value is the **sum of the numeric parts** of every duplicate occurrence, suffixed with `G`. For example:
+
+| Input | After Quick Fix |
+| --- | --- |
+| `BUY(GREEN:1G,GREEN:1G)` | `BUY(GREEN:2G)` |
+| `SELL(BLUE:1G,BLUE:1G)` | `SELL(BLUE:2G)` |
+| `BUY(GREEN:1G,BLUE:2G,GREEN:3G)` | `BUY(GREEN:4G,BLUE:2G)` |
+| `SELL(BLUE:1G,BLUE:1G,BLUE:1G)` | `SELL(BLUE:3G)` |
+| `BUY(GREEN:1G,GREEN:1G,BLUE:1G,BLUE:1G)` | `BUY(GREEN:2G,BLUE:2G)` |
+| `BUY(GREEN:0.5G,GREEN:0.5G)` | `BUY(GREEN:1G)` |
+| `BUY(green:1G,GREEN:1G)` | `BUY(green:2G)` *(casing of first occurrence preserved)* |
+
+The merge also handles edge cases gracefully:
+
+- **Missing-G values** — if one of the duplicates is missing its `G` unit (e.g. `BUY(GREEN:1,GREEN:1G)`), the merge still produces a valid `GREEN:2G`. The `missing-g` diagnostic is no longer emitted for the merged source (it's been subsumed into the merge).
+- **Non-numeric values** — if a value has no leading numeric part (e.g. `GREEN:abc`), it contributes `0` to the sum but is still merged into the result.
+- **Mixed-with-raw arguments** — arguments without a `source:value` structure (e.g. a stray `5` without a `:`) are preserved in their original position with their raw text, so the existing `invalid-action-args` and `missing-g` checks can still flag them after the merge.
+- **Triple+ duplicates** — three or more occurrences of the same source are summed into one (e.g. `BLUE:1G,BLUE:1G,BLUE:1G` → `BLUE:3G`).
+
+The diagnostic message names each duplicate source explicitly:
+
+- Single duplicate: *«BUY: منبع «GREEN» تکرار شده است. هر منبع باید یک‌بار ذکر شود — Quick Fix موارد تکراری را با جمع مقادیر ادغام می‌کند (مثلاً BUY(GREEN:1G,GREEN:1G) → BUY(GREEN:2G)).»*
+- Multiple duplicates: *«BUY: منابع تکراری: «GREEN»، «BLUE». هر منبع باید یک‌بار ذکر شود — Quick Fix موارد تکراری را با جمع مقادیر ادغام می‌کند.»*
+
+### What stays the same
+
+- `BUY(GREEN:1G,BLUE:1G)` and `SELL(GREEN:1G,BLUE:1G)` are **correct** and produce no diagnostic — distinct sources are allowed in a single action.
+- The existing `invalid-action-args` rule (multiple colons, empty source, empty value) is unchanged and fires independently of `duplicate-source`. If a single argument is malformed (e.g. `GREEN:1G:2G`), the `invalid-action-args` error is emitted for that argument; the `duplicate-source` rule only considers arguments whose source name can be reliably extracted.
+- The `missing-g` rule still fires for arguments that are not part of a duplicate group and lack the `G` unit.
+
+### 🛠️ Changed — `User-Agent` Header Refreshed to `2.3.1`
+
+Every outbound HTTPS request issued by the extension now carries an up-to-date `User-Agent: GMO-VSCode-Extension/2.3.1` header, matching the extension version. The header was updated in all four HTTPS call sites:
+
+- `extension.js` — Backtest API requests.
+- `strategy/strategy-runner.js` — `httpsGet` and `httpsPost` helpers (Strategy API + parser).
+- `hub/hub-client.js` — Hub API requests.
+
+### 🐛 Fixed — Field `description` Now Shown in InputBox Prompts
+
+A pre-existing inconsistency between the two prompt paths inside the Run Strategy flow became very visible once `FIELD(11)` `DIFFRS1` (a NUMBER field) joined the rotation alongside `FIELD(1)` `CONFIDENCE` and `FIELD(10)` `PIVOTPOINT`.
+
+- For **ENUM fields** with ≤ 10 values (`SIGNAL`, `GMOML`, `MARKET`, `FACTOR`, `TRADERS`), the extension uses `vscode.window.showQuickPick` and the option's `placeHolder` was built as `` `FIELD(idx) — name — description` `` — so the `description` was visible.
+- For **NUMBER / DATE / TIME / STRING fields** (`CONFIDENCE`, `DATE`, `HDATE`, `TIME`, `PRICE`, `PIVOTPOINT`, `DIFFRS1`), the extension uses `vscode.window.showInputBox`, but the option's `prompt` was built as `` `FIELD(idx) — name` `` — the `description` was dropped on the floor.
+
+As a result, when the user was prompted for `CONFIDENCE`, `PIVOTPOINT`, or `DIFFRS1`, the helpful hint text from `strategy-fields.js` (e.g. *"تفاضل سطح 1 سطوح محوری"*, *"فاصله قیمت از PivotPoint (مثبت=بالاتر، منفی=پایین‌تر)"*, *"درصد اعتماد سیگنال (۰ تا ۱۰۰)"*) was nowhere to be seen, while ENUM fields like `MARKET` and `FACTOR` did show their description. (`PRICE` was technically affected too, but its `placeholder` and `defaultValue` happen to both be `'5000000'`, which masked the issue.)
+
+In 2.3.1, both call sites have been aligned:
+
+- `strategy/strategy-runner.js` — `promptFieldValues` now builds the InputBox `prompt` as `` `FIELD(idx) — name — description` ``.
+- `commands/records-commands.js` — `promptFieldValue` (used by the create / edit record commands) now does the same.
+
+So now **every** field — ENUM or not — shows its `description` to the user when prompting for a value, whether via F5 or via the `GMO Records` commands.
+
+### 🧭 Behavior with Saved Records from 2.3.0
+
+Records created under 2.3.0 typically contain only `FIELD(0)`…`FIELD(10)` (no `FIELD(11)`). When such a record is picked from the F5 picker for a strategy that references `DIFFRS1`, the **missing-field handling** introduced in 2.3.0 kicks in automatically: the extension detects that `FIELD(11)` is missing, prompts the user for its value with full type-aware validation, merges it into the run, and then offers the three persistence choices (save as new record / update the existing record / skip). So existing 2.3.0 records continue to work transparently against strategies that use `DIFFRS1`, and the user is gently guided to backfill the new field into their library.
+
+### 🐛 Fixed — "Extension host did not start in 10 seconds" warning during debug
+
+**The symptom.** When opening the extension source in VS Code and pressing **F5** (or any "Run and Debug" launch), the developer would see this warning in the Debug Console / status area:
+
+> ```
+> Extension host did not start in 10 seconds, it might be stopped on the first line and needs a debugger to continue.
+> ```
+
+This message is **not** an exception thrown by the extension itself — it is a VS Code-internal timeout that fires when the *Extension Development Host* process fails to signal readiness within 10 seconds. The hint at the end of the message ("…it might be stopped on the first line…") is VS Code's generic suggestion that the debugger is paused on entry, awaiting a manual **Continue** (F5).
+
+**Root cause analysis.** Three independent contributing factors were identified in the 2.3.1 source:
+
+1. **No `.vscode/launch.json` existed.** When VS Code debugs an extension without an explicit `launch.json`, it falls back to a default `extensionHost` configuration that, depending on the user's global "Auto Attach" setting (`Smart` / `Always` / `Off`), may break on the first line of the entry script. If the developer does not notice the pause and press F5, the 10-second window elapses and the warning appears. There was no project-local config pinning the desired behavior.
+
+2. **Synchronous initial diagnostics scan inside `activate()`.** `providers/diagnostic-provider.js` ran `vscode.workspace.textDocuments.forEach((d) => { if (d.languageId === 'gmo') updateDiagnostics(d); })` **synchronously inside `registerDiagnosticProvider()`**, which itself is called synchronously from `activate()`. With one large `.gmo` file already open at launch, this iteration blocked the activation tick for as long as `parser.parseDocument(text)` took on every open document. In debug mode the V8 inspector adds overhead, so a normally-instant scan can balloon to multiple seconds and eat into the 10-second budget.
+
+3. **`treeProvider.load()` was started during activation.** Although the call was wrapped with `.catch()` (so it would not block the activation promise), the Promise construction itself, plus the synchronous prelude of `load()` (state changes, EventEmitter firing, synchronous branching on cached state) was starting on the activation tick. Network I/O then ensued. None of this is needed for the activate function to **return**.
+
+4. **No try/catch around the activate body.** If any of the 12 `register*` calls or any of the Hub constructors ever threw, the exception would propagate unhandled. VS Code's Extension Host then logs it to the host console (which is hidden by default in the dev session) and the activation never completes — presenting to the developer as the same "did not start in 10 seconds" message, but with no visible clue about the root cause.
+
+**The fixes applied to 2.3.1.**
+
+1. **New `.vscode/launch.json`** added to the repository with two named configurations:
+   - **"Run GMO Strategy Extension (Debug)"** — the standard `extensionHost` launch with `--extensionDevelopmentPath=${workspaceFolder}` and the critical **`"stopOnEntry": false`** setting. This explicitly tells the debugger **not** to pause on the first line of `extension.js`, so the extension host can complete activation without waiting for a manual Continue.
+   - **"Extension Tests"** — a sibling configuration that points to a `${workspaceFolder}/test/suite` test runner (same `stopOnEntry: false`).
+   Both configurations also set `skipFiles: ["<node_internals>/**"]` so the debugger does not step into Node internals when an exception bubbles up.
+   The file is written in **JSONC** (JSON with Comments) — the canonical format for `launch.json` — with a Persian explanation block at the top so the next developer reading it knows why `stopOnEntry: false` is set.
+
+2. **New `.vscodeignore`** added so the new `.vscode/` folder, the `.vscodeignore` itself, `.gitignore`, `.github/`, large banner PNGs, and OS junk files are excluded when `vsce package` builds the `.vsix` for end users. The debug configuration is therefore a **developer-only** artifact and does not bloat the published extension.
+
+3. **`providers/diagnostic-provider.js`** — the initial scan and the configuration-change rescan are now both deferred with `setImmediate(...)`:
+
+   ```js
+   // was:  vscode.workspace.textDocuments.forEach((d) => { ... updateDiagnostics(d); });
+   setImmediate(() => {
+     vscode.workspace.textDocuments.forEach((d) => {
+       if (d.languageId === 'gmo') updateDiagnostics(d);
+     });
+   });
+   ```
+
+   `setImmediate` schedules the work on the next iteration of the Node event loop, so the synchronous activation path returns to VS Code immediately, the host reports readiness, and the diagnostics populate a moment later without ever entering the 10-second window. The same change is applied to the `onDidChangeConfiguration` handler that re-runs diagnostics for every open document after a `gmo.diagnostics.*` setting changes.
+
+4. **`extension.js`** — the entire body of `activate(context)` is now wrapped in `try { ... } catch (activateErr) { ... }`. The catch handler:
+   - Logs the full stack to the **Debug Console** with `console.error('[GMO] Activation FAILED:', err.stack || err)`.
+   - Surfaces a user-visible `vscode.window.showErrorMessage(...)` so the developer gets an in-editor notification naming the failed activation message and pointing them to the debug console.
+   This means any future regression in a provider or Hub constructor will be **immediately visible** at activation time, instead of silently manifesting as the "did not start in 10 seconds" warning.
+
+5. **`extension.js`** — the Hub tree provider's initial `treeProvider.load()` is now scheduled via `setImmediate(...)`:
+
+   ```js
+   // was:  treeProvider.load().catch((err) => { console.error('[GMO Hub] load error:', err); });
+   setImmediate(() => {
+     treeProvider.load().catch((err) => { console.error('[GMO Hub] load error:', err); });
+   });
+   ```
+
+   The `.catch()` chain is preserved so a network failure still logs cleanly; only the *scheduling* of the load is moved past the activation tick.
+
+**Effect.** Activation now returns in milliseconds, not seconds; VS Code's Extension Development Host reports readiness long before the 10-second timeout; and if anything ever does fail during activation, the cause is logged with a full stack trace instead of being swallowed. The "Extension host did not start in 10 seconds" warning should no longer appear when launching the extension under the included `.vscode/launch.json` configuration.
+
+### 📦 Files Changed
+
+| File | Status |
+|---|---|
+| `strategy/strategy-fields.js` | modified — added `FIELD(11)` `DIFFRS1` definition |
+| `providers/hover-provider.js` | modified — added `FIELD(11)` to meanings + tooltip table |
+| `providers/completion-provider.js` | modified — added `DIFFRS1` to STANDARD_PARAMETERS + FIELD index meanings + updated `FIELD` doc |
+| `providers/code-action-provider.js` | modified — added `DIFFRS1 = FIELD(11)` to "Add missing standard PARAMETERS" block; added Quick Fix for `orphan-line` that deletes the entire offending line | **also** added Quick Fix for `duplicate-source` that merges duplicate sources by summing their numeric values (e.g. `BUY(GREEN:1G,GREEN:1G)` → `BUY(GREEN:2G)`); imports `parseActionArgs` + `mergeActionArgs` from the new shared module `action-args.js`; marked `isPreferred = true` |
+| `syntaxes/gmo.tmLanguage.json` | modified — added `DIFFRS1` to `variable.other.gmo` regex |
+| `snippets/gmo.json` | modified — added `Signal Field(DIFFRS1)` snippet + appended `DIFFRS1 = FIELD(11)` to strategy template + record template |
+| `parser.js` | modified — `parseDocument` now exposes `orphans: Array<{line, code}>` instead of silently dropping unrecognized lines |
+| `codes.js` | modified — added `CODE_ORPHAN_LINE = 'orphan-line'`; **also** added `CODE_DUPLICATE_SOURCE = 'duplicate-source'`; **also** expanded the header comment to enumerate all codes by category |
+| **`action-args.js`** | **added** — shared utility extracted from `diagnostic-provider.js`. Exports `parseActionArgs(argsText)` (the existing BUY/SELL argument parser, now used by both providers) and the new `mergeActionArgs(parsedArgs)` helper (computes the merged `source:sumG` output and the list of duplicate source names). Kept at the root level alongside `parser.js` and `codes.js` to mirror the existing shared-utility convention. |
+| `providers/diagnostic-provider.js` | modified — iterates `parsed.orphans` and emits an Error diagnostic with code `orphan-line` for each; **also** defers the initial diagnostics scan and the `onDidChangeConfiguration` rescan with `setImmediate(...)` so `activate()` returns immediately | **also** adds a new `duplicate-source` Error diagnostic that fires when two or more arguments inside the same `BUY(...)` / `SELL(...)` call share the same source name (case-insensitive); the range covers the entire action call; the local `parseActionArgs` helper was extracted into the new shared module `action-args.js` and is now imported from there; header comment rule numbering updated (rules 18–21) |
+| `extension.js` | modified — `User-Agent` header refreshed to `2.3.1`; **also** wraps the entire `activate()` body in `try/catch` with console + `showErrorMessage` error reporting; **also** defers `treeProvider.load()` via `setImmediate(...)` |
+| `strategy/strategy-runner.js` | modified — `User-Agent` header refreshed to `2.3.1` (both `httpsGet` and `httpsPost`); InputBox `prompt` now includes `field.description` for non-ENUM fields |
+| `hub/hub-client.js` | modified — `User-Agent` header refreshed to `2.3.1` |
+| `commands/records-commands.js` | modified — InputBox `prompt` now includes `field.description` for non-ENUM fields (create / edit record commands) |
+| `package.json` | modified — version `2.3.1`; the `lint` script now also runs `node -c action-args.js` |
+| **`.vscode/launch.json`** | **added** — debug configuration with `stopOnEntry: false` for the Extension Development Host (developer-only, excluded from `.vsix` by `.vscodeignore`) |
+| **`.vscodeignore`** | **added** — keeps `.vscode/`, `.github/`, banner PNGs, and OS junk files out of the packaged `.vsix` |
+| `readme.md` | modified — the Live Diagnostics bullet now mentions the new `duplicate-source` rule, and the Quick Fixes bullet mentions the merge fix (e.g. `BUY(GREEN:1G,GREEN:1G)` → `BUY(GREEN:2G)`) |
+| `CHANGELOG.md` | modified — 2.3.1 entry (consolidated: FIELD(11) + description-in-prompt + orphan-line detection + **debug-startup fix** + **duplicate-source diagnostic + merge Quick Fix**) |
+
+---
+
 ## 🎉 [2.3.0] — 2026-12-13
 
 A focused release that adds **saved signal records** to the Run Strategy flow. You can now build a library of hypothetical signal records once and reuse them every time you press F5, instead of re-typing the same `FIELD(n)` values over and over. Three new commands in the Command Palette let you **create**, **edit**, and **delete** records, and the F5 prompt itself gained a choice step that lets you pick between "enter new values" and "use a saved record" with one click. A delete button is also available inline on every record item in the picker.

@@ -17,6 +17,7 @@
         "  FACTOR     = FIELD(8)",
         "  TRADERS    = FIELD(9)",
         "  PIVOTPOINT = FIELD(10)",
+        "  DIFFRS1    = FIELD(11)",
         "",
         "RULES:",
         "  SIGNAL = GREEN -> BUY(${4:1G})",
@@ -175,6 +176,16 @@
       "body": ["FIELD(10)"],
       "description": "فاصله از سطح محوری"
     },              
+    "Signal Field(DIFFRS1)": {
+      "prefix": "gmo-signal-field-diffrs1",
+      "body": ["FIELD(11)"],
+      "description": "تفاضل سطح 1 سطوح محوری"
+    },    
+    "DIFFRS1_PCT": {
+      "prefix": "gmo-diffrs1-pct",
+      "body": ["DIFFRS1_PCT = (DIFFRS1 / PRICE) * 100"],
+      "description": "نرمال سازی درصدی تفاضل سطح ۱ سطوح‌محوری"
+    },              
     "Signal Record Fields Template": {
       "prefix": "gmo-signal-record",
       "body": [
@@ -187,7 +198,8 @@
         "  MARKET     = FIELD(7)",
         "  FACTOR     = FIELD(8)",
         "  TRADERS    = FIELD(9)",
-        "  PIVOTPOINT = FIELD(10)"        
+        "  PIVOTPOINT = FIELD(10)",        
+        "  DIFFRS1    = FIELD(11)"        
       ],
       "description": "فیلدهای استاندارد سیگنال (SIGNAL، CONFIDENCE، DATETIME، PRICE، ...)"
     }    

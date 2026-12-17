@@ -10,7 +10,7 @@
 //
 // جریان «ساخت» و «ویرایش»:
 //   1) نام رکورد را می‌گیرد (InputBox).
-//   2) برای هر FIELD(0)..FIELD(10) یک InputBox/QuickPick نشان می‌دهد
+//   2) برای هر FIELD(0)..FIELD(11) یک InputBox/QuickPick نشان می‌دهد
 //      (با اعتبارسنجی نوع و مقادیر پیش‌فرض).
 //   3) رکورد را ذخیره می‌کند.
 //
@@ -132,7 +132,7 @@ async function promptFieldValue(idx, currentValue) {
 
   // برای بقیه فیلدها، InputBox
   return await vscode.window.showInputBox({
-    prompt: `FIELD(${idx}) — ${field.name}`,
+    prompt: `FIELD(${idx}) — ${field.name} — ${field.description}`,
     placeHolder: field.placeholder || `مقدار FIELD(${idx})`,
     value: currentValue !== undefined && currentValue !== null && currentValue !== ''
       ? String(currentValue)

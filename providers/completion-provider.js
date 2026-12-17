@@ -45,6 +45,11 @@ const STANDARD_PARAMETERS = [
     expr: 'FIELD(10)',
     doc: 'فاصله از سطح محوری (-10~-1/0/1~10)',
   },
+  {
+    name: 'DIFFRS1',
+    expr: 'FIELD(11)',
+    doc: 'تفاضل سطح 1 سطوح محوری',
+  },
 ];
 
 const SIGNAL_ITEMS = [
@@ -58,7 +63,7 @@ const FUNCTION_ITEMS = [
   {
     name: 'FIELD',
     snippet: 'FIELD(${1:0})',
-    doc: 'دسترسی به فیلد index از رکورد سیگنال (۰ تا ۱۰)',
+    doc: 'دسترسی به فیلد index از رکورد سیگنال (۰ تا ۱۱)',
   },
   {
     name: 'LAST_CONFIDENCE',
@@ -388,6 +393,9 @@ function registerCompletionProvider(context) {
               6: 'پیشنهاد GmoML',
               7: 'رژیم بازار',
               8: 'عامل رخداد',
+              9: 'وضعیت معامله‌گران',
+              10: 'فاصله از سطح محوری',
+              11: 'تفاضل سطح 1 سطوح محوری',
             };
             for (const idx of Object.keys(meanings)) {
               items.push(

@@ -47,7 +47,7 @@ function httpsGet(url) {
       path: u.pathname + u.search,
       method: 'GET',
       headers: {
-        'User-Agent': 'GMO-VSCode-Extension/2.2.0',
+        'User-Agent': 'GMO-VSCode-Extension/2.3.1',
         Accept: 'text/plain, application/json, */*',
         Connection: 'close',
       },
@@ -86,7 +86,7 @@ function httpsPost(url, bodyStr) {
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
         'Content-Length': Buffer.byteLength(bodyStr, 'utf8'),
-        'User-Agent': 'GMO-VSCode-Extension/2.2.0',
+        'User-Agent': 'GMO-VSCode-Extension/2.3.1',
         Accept: 'text/plain, application/json, */*',
         Connection: 'close',
       },
@@ -334,7 +334,7 @@ async function promptFieldValues(indices, context) {
 
     // برای بقیه فیلدها، InputBox
     const v = await vscode.window.showInputBox({
-      prompt: `FIELD(${idx}) — ${field.name}`,
+      prompt: `FIELD(${idx}) — ${field.name} — ${field.description}`,
       placeHolder: field.placeholder || `مقدار FIELD(${idx})`,
       value: field.defaultValue || '',
       ignoreFocusOut: true,

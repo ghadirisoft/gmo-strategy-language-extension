@@ -450,6 +450,33 @@ function evalAst(ast, context) {
           }
         }
 
+        // حالت بحرانی: اگر یکی از طرفین null/undefined است.
+        //
+        // این زمانی پیش می‌آید که ارزیابی یک پارامتر با خطا مواجه شده
+        // و مقدار null در context ذخیره شده (مثلاً PRICE = FIELD(0) که
+        // "YELLOW" برمی‌گرداند و سپس DIFFRS = ... / PRICE خطا می‌دهد).
+        //
+        // اگر این بررسی نباشد، به مقایسه‌ی رشته‌ای می‌رسیم و
+        //   String(null) > String(2)  →  "null" > "2"  →  TRUE
+        // (چون کد کاراکتر 'n' از '2' بزرگتر است). این یعنی یک قانون
+        // معاملاتی با شرط غیرقابل ارزیابی به‌اشتباه اجرا می‌شود!
+        //
+        // راه‌حل:
+        //   - عملگرهای تساوی (= <>): null فقط با null برابر است.
+        //   - عملگرهای مرتب‌سازی (> < >= <=): خطا پرتاب می‌کنیم تا
+        //     evaluateRule آن را catch کند، در rule.error ذخیره کند،
+        //     و در پنل خطاها نمایش داده شود. matched همچنان false
+        //     می‌ماند (در catch block، conditionResult = false می‌شود).
+        //     این کاربر را از یک قانون معاملاتی ناقص آگاه می‌کند.
+        const lIsNull = (l === null || l === undefined);
+        const rIsNull = (r === null || r === undefined);
+        if (lIsNull || rIsNull) {
+          if (ast.op === '=') return (lIsNull && rIsNull);
+          if (ast.op === '<>') return !(lIsNull && rIsNull);
+          // > < >= <= — قابل مقایسه نیست، خطا پرتاب کن.
+          throw new Error(`عملگر ${ast.op} روی مقدار null قابل اعمال نیست`);
+        }
+
         // در غیر این صورت، مقایسه رشته‌ای.
         const ls = String(l);
         const rs = String(r);
@@ -1067,6 +1094,14 @@ function evaluateRule(code, context) {
       condDisplay = condition;
       condBoolDisplay = condition;
     }
+
+    // اگر ارزیابی شرط IF با خطا مواجه شد (مثلاً به‌دلیل null بودن یک
+    // پارامتر)، boolDisplay شرط را FALSE نشان می‌دهیم تا کاربر ببیند
+    // قانون اجرا نمی‌شود. خطای دقیق در فیلد error همین قانون ذخیره
+    // شده و در پنل خطاها هم نمایش داده می‌شود.
+    if (conditionError) {
+      condBoolDisplay = 'FALSE';
+    }
   }
 
   evaluatedCode = condDisplay
@@ -1193,7 +1228,13 @@ function evaluateStrategy(parsedDoc, fieldValues, functionResults) {
         signalValue: null,
         conditionResult: null,
       };
-      errors.push(`قانون خط ${r.line + 1}: ${e.message}`);
+    }
+
+    // اگر قانون خطا داشت (چه از evaluateRule با throw، چه از
+    // conditionError در شرط IF)، آن را به errors اضافه کن تا در پنل
+    // «خطاها در ارزیابی» نمایش داده شود.
+    if (result.error) {
+      errors.push(`قانون خط ${r.line + 1}: ${result.error}`);
     }
 
     return {

@@ -92,7 +92,7 @@ function httpsPost(url, bodyStr, extraHeaders) {
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
         'Content-Length': Buffer.byteLength(bodyStr, 'utf8'),
-        'User-Agent': 'GMO-VSCode-Extension/2.2.0',
+        'User-Agent': 'GMO-VSCode-Extension/2.3.1',
         Accept: '*/*',
         Connection: 'close',
       },
@@ -385,122 +385,138 @@ async function updateStatusBar(context) {
 // activate
 // ============================================================
 function activate(context) {
-  console.log('[GMO] Extension activating...');
+  // ⭐ بهبود ۲.۳.۱: کل بدنهٔ activate داخل try/catch قرار گرفت.
+  // قبلاً اگر هر یک از register* یا constructor ها استثنا پرتاب
+  // می‌کرد، فعال‌سازی بی‌صدا قطع می‌شد و VS Code پس از ۱۰ ثانیه
+  // پیغام «Extension host did not start in 10 seconds» را نشان
+  // می‌داد بدون اینکه مشخص باشد کدام قسمت شکست خورده است. حالا
+  // خطا در کنسول دیباگ لاگ می‌شود تا ریشه‌یابی ساده شود.
+  try {
+    console.log('[GMO] Extension activating...');
 
-  // ===== Status Bar =====
-  statusBarItem = vscode.window.createStatusBarItem(
-    vscode.StatusBarAlignment.Right,
-    100
-  );
-  context.subscriptions.push(statusBarItem);
-  updateStatusBar(context);
-
-  // ===== Language providers =====
-  formatter.registerFormatter(context);
-  registerDefinitionProvider(context);
-  registerHoverProvider(context);
-  registerReferenceProvider(context);
-  registerRenameProvider(context);
-  registerDiagnosticProvider(context);
-  registerCompletionProvider(context);
-  registerCodeActionProvider(context);
-  registerDocumentSymbolProvider(context);
-  registerFoldingProvider(context);
-  registerSignatureHelpProvider(context);
-  registerInlayHintsProvider(context);
-
-  // ============================================================
-  // Hub Integration — هویت واحد
-  // ============================================================
-  const hubEnabled = vscode.workspace
-    .getConfiguration()
-    .get('gmo.hub.enabled', true);
-
-  if (hubEnabled) {
-    const hubClient = new HubClient(context);
-    const hubCache = new HubCache();
-    const hubSession = new HubSession();
-
-    const treeProvider = new HubTreeProvider({
-      client: hubClient,
-      cache: hubCache,
-    });
-
-    const treeView = vscode.window.createTreeView('gmoHubView', {
-      treeDataProvider: treeProvider,
-      showCollapseAll: true,
-    });
-    context.subscriptions.push(treeView);
-
-    hubDeps = {
-      context,
-      client: hubClient,
-      cache: hubCache,
-      session: hubSession,
-      tree: treeProvider,
-    };
-
-    // ===== Register Hub commands (بدون login/logout) =====
-    context.subscriptions.push(
-      vscode.commands.registerCommand('gmo.hub.refresh', () =>
-        hubRefresh(hubDeps)
-      ),
-      vscode.commands.registerCommand('gmo.hub.openStrategy', (s) =>
-        hubOpenStrategy(hubDeps, s)
-      ),
-      vscode.commands.registerCommand('gmo.hub.saveToHub', () =>
-        hubSaveToHub(hubDeps)
-      ),
-      vscode.commands.registerCommand('gmo.hub.refreshFromHub', (s) =>
-        hubRefreshFromHub(hubDeps, s)
-      ),
-      vscode.commands.registerCommand('gmo.hub.disconnect', () =>
-        hubDisconnect(hubDeps)
-      ),
-      vscode.commands.registerCommand('gmo.hub.showDetails', (s) =>
-        hubShowDetails(hubDeps, s)
-      )
+    // ===== Status Bar =====
+    statusBarItem = vscode.window.createStatusBarItem(
+      vscode.StatusBarAlignment.Right,
+      100
     );
+    context.subscriptions.push(statusBarItem);
+    updateStatusBar(context);
 
-    // ===== بارگذاری اولیه (اگر توکن هست) =====
-    treeProvider.load().catch((err) => {
-      console.error('[GMO Hub] load error:', err);
-    });
+    // ===== Language providers =====
+    formatter.registerFormatter(context);
+    registerDefinitionProvider(context);
+    registerHoverProvider(context);
+    registerReferenceProvider(context);
+    registerRenameProvider(context);
+    registerDiagnosticProvider(context);
+    registerCompletionProvider(context);
+    registerCodeActionProvider(context);
+    registerDocumentSymbolProvider(context);
+    registerFoldingProvider(context);
+    registerSignatureHelpProvider(context);
+    registerInlayHintsProvider(context);
 
-    // ===== Status Bar: وضعیت اتصال فایل =====
-    const hubStatus = vscode.window.createStatusBarItem(
-      vscode.StatusBarAlignment.Left,
-      50
-    );
-    context.subscriptions.push(hubStatus);
+    // ============================================================
+    // Hub Integration — هویت واحد
+    // ============================================================
+    const hubEnabled = vscode.workspace
+      .getConfiguration()
+      .get('gmo.hub.enabled', true);
 
-    function updateHubStatus() {
-      const editor = vscode.window.activeTextEditor;
-      if (!editor || editor.document.languageId !== 'gmo') {
-        hubStatus.hide();
-        return;
+    if (hubEnabled) {
+      const hubClient = new HubClient(context);
+      const hubCache = new HubCache();
+      const hubSession = new HubSession();
+
+      const treeProvider = new HubTreeProvider({
+        client: hubClient,
+        cache: hubCache,
+      });
+
+      const treeView = vscode.window.createTreeView('gmoHubView', {
+        treeDataProvider: treeProvider,
+        showCollapseAll: true,
+      });
+      context.subscriptions.push(treeView);
+
+      hubDeps = {
+        context,
+        client: hubClient,
+        cache: hubCache,
+        session: hubSession,
+        tree: treeProvider,
+      };
+
+      // ===== Register Hub commands (بدون login/logout) =====
+      context.subscriptions.push(
+        vscode.commands.registerCommand('gmo.hub.refresh', () =>
+          hubRefresh(hubDeps)
+        ),
+        vscode.commands.registerCommand('gmo.hub.openStrategy', (s) =>
+          hubOpenStrategy(hubDeps, s)
+        ),
+        vscode.commands.registerCommand('gmo.hub.saveToHub', () =>
+          hubSaveToHub(hubDeps)
+        ),
+        vscode.commands.registerCommand('gmo.hub.refreshFromHub', (s) =>
+          hubRefreshFromHub(hubDeps, s)
+        ),
+        vscode.commands.registerCommand('gmo.hub.disconnect', () =>
+          hubDisconnect(hubDeps)
+        ),
+        vscode.commands.registerCommand('gmo.hub.showDetails', (s) =>
+          hubShowDetails(hubDeps, s)
+        )
+      );
+
+      // ===== بارگذاری اولیه (اگر توکن هست) =====
+      // ⭐ بهبود ۲.۳.۱: load() را به جای اینکه بی‌درنگ (به‌صورت
+      // fire-and-forget) صدا بزنیم، با setImmediate به پایان این
+      // tick موکول می‌کنیم. این کار تضمین می‌کند که activate()
+      // بدون انتظار برای شروعِ Promiseهای شبکه به پایان برسد و
+      // VS Code پنجرهٔ Extension Development Host را زودتر آماده
+      // اعلام کند — و در نتیجه پیغام «Extension host did not start
+      // in 10 seconds» کم‌تر راه می‌افتد.
+      setImmediate(() => {
+        treeProvider.load().catch((err) => {
+          console.error('[GMO Hub] load error:', err);
+        });
+      });
+
+      // ===== Status Bar: وضعیت اتصال فایل =====
+      const hubStatus = vscode.window.createStatusBarItem(
+        vscode.StatusBarAlignment.Left,
+        50
+      );
+      context.subscriptions.push(hubStatus);
+
+      function updateHubStatus() {
+        const editor = vscode.window.activeTextEditor;
+        if (!editor || editor.document.languageId !== 'gmo') {
+          hubStatus.hide();
+          return;
+        }
+        const meta = hubSession.get(editor.document.uri.toString());
+        if (meta) {
+          hubStatus.text = `$(cloud) Hub: ${meta.name} v${meta.version}`;
+          hubStatus.tooltip = 'این فایل به مخزن کد متصل است';
+          hubStatus.show();
+        } else {
+          hubStatus.hide();
+        }
       }
-      const meta = hubSession.get(editor.document.uri.toString());
-      if (meta) {
-        hubStatus.text = `$(cloud) Hub: ${meta.name} v${meta.version}`;
-        hubStatus.tooltip = 'این فایل به مخزن کد متصل است';
-        hubStatus.show();
-      } else {
-        hubStatus.hide();
-      }
+
+      updateHubStatusFn = updateHubStatus;
+
+      context.subscriptions.push(
+        vscode.window.onDidChangeActiveTextEditor(updateHubStatus),
+        vscode.workspace.onDidSaveTextDocument(updateHubStatus),
+        vscode.workspace.onDidCloseTextDocument(() => {
+          updateHubStatus();
+        })
+      );
+      updateHubStatus();
     }
-
-    updateHubStatusFn = updateHubStatus;
-
-    context.subscriptions.push(
-      vscode.window.onDidChangeActiveTextEditor(updateHubStatus),
-      vscode.workspace.onDidSaveTextDocument(updateHubStatus),
-      vscode.workspace.onDidCloseTextDocument(() => {
-        updateHubStatus();
-      })
-    );
-    updateHubStatus();
-  }
 
   // ===== Format دستی =====
   context.subscriptions.push(
@@ -732,6 +748,22 @@ function activate(context) {
   );
 
   console.log('[GMO] Extension activated. Commands registered.');
+  } catch (activateErr) {
+    // ⭐ بهبود ۲.۳.۱: اگر هر قسمت از activate شکست خورد، خطا را در
+    // کنسول دیباگ به‌صورت واضح لاگ می‌کنیم تا توسعه‌دهنده بداند
+    // چرا VS Code پیغام «Extension host did not start in 10 seconds»
+    // نشان داده است. بدون این catch، استثنا به‌صورت unhandled
+    // پرتاب می‌شد و ممکن بود فعال‌سازی نیمه‌کاره بماند.
+    console.error('[GMO] Activation FAILED:', activateErr && activateErr.stack
+      ? activateErr.stack
+      : activateErr);
+    // علاوه بر لاگ، یک هشدار قابل‌مشاهده نیز به کاربر نشان بده.
+    vscode.window.showErrorMessage(
+      'فعال‌سازی افزونهٔ GMO Strategy با خطا مواجه شد: '
+        + ((activateErr && activateErr.message) || String(activateErr))
+        + ' — برای جزئیات، کنسول دیباگ را ببینید.'
+    );
+  }
 }
 
 function showResultPanel(context, backtestText, parserText) {

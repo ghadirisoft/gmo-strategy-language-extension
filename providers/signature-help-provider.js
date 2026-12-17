@@ -20,7 +20,7 @@ const vscode = require('vscode');
 const SIGNATURES = {
   FIELD: {
     label: 'FIELD(index)',
-    documentation: 'دسترسی به فیلد index از رکورد سیگنال (۰ تا ۱۰)',
+    documentation: 'دسترسی به فیلد index از رکورد سیگنال (۰ تا ۱۱)',
     parameters: [
       {
         label: 'index',
@@ -36,7 +36,8 @@ const SIGNATURES = {
           '- 7: رژیم بازار\n' +
           '- 8: عامل رخداد\n' +
           '- 9: معامله‌گران\n' +
-          '- 10: سطوح محوری',
+          '- 10: سطوح محوری\n' +
+          '- 11: تفاضل سطح 1 سطوح محوری',
       },
     ],
   },

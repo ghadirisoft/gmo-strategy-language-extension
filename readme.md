@@ -70,8 +70,8 @@ A complete set of editors features that understands the structure of a `.gmo` fi
 - **Go to Definition (F12)** — Ctrl+Click or F12 on any parameter name in `RULES` to jump straight to its declaration in `PARAMETERS`.
 - **Find All References (Shift+F12)** — list every usage of a parameter across the document.
 - **Rename Symbol (F2)** — safely rename a parameter; every reference is updated. Strings, comments, and reserved words are left untouched.
-- **Live Diagnostics** — 20 structural, parameter, and rule checks run as you type (debounced, configurable), with 3 additional warning rules for unreachable code and contradictory `GmoML`/`MARKET` combinations.
-- **Quick Fixes (Code Actions)** — one-click fixes for missing `END`, missing `STRATEGY`/`VERSION`, invalid `TOKEN`, undefined parameters, duplicate parameters, missing `G` unit in `BUY`/`SELL`, missing `->`, invalid `LAST_DATETIME` value, and more. Two custom refactor actions are also available: *Convert to token block* and *Add missing standard PARAMETERS*.
+- **Live Diagnostics** — 21 structural, parameter, and rule checks run as you type (debounced, configurable), with 3 additional warning rules for unreachable code and contradictory `GmoML`/`MARKET` combinations. The `duplicate-source` rule flags any `BUY(...)` / `SELL(...)` call that names the same source more than once (e.g. `BUY(GREEN:1G,GREEN:1G)`).
+- **Quick Fixes (Code Actions)** — one-click fixes for missing `END`, missing `STRATEGY`/`VERSION`, invalid `TOKEN`, undefined parameters, duplicate parameters, missing `G` unit in `BUY`/`SELL`, missing `->`, invalid `LAST_DATETIME` value, orphan lines, and **duplicate sources in `BUY`/`SELL`** — `BUY(GREEN:1G,GREEN:1G)` is auto-merged into `BUY(GREEN:2G)` by summing the values. Two custom refactor actions are also available: *Convert to token block* and *Add missing standard PARAMETERS*.
 - **IntelliSense Completion** — context-aware suggestions: standard parameter names inside `PARAMETERS`, declared parameters + signals + actions + statistical functions inside `RULES`, logical operators after `IF`, `REVISION`/`PUBLISHER`/`TOKEN` inside a token block, and `M`/`H`/`D` units after `LAST_DATETIME(`.
 - **Hover Tooltips** — hover any `PARAMETER`, `FIELD(n)`, statistical function, signal name, or `BUY`/`SELL` action to see a Markdown description with usage examples.
 - **Document Symbols (Outline)** — the VS Code outline view shows the strategy tree: `STRATEGY` → `PARAMETERS` (with each parameter) → `RULES` (with each rule label) → `END`.
@@ -106,7 +106,7 @@ A library of hypothetical signal records that you build once and reuse every tim
 
 - **Why** — instead of typing the same `FIELD(n)` values over and over every time you press F5, you save them once with a name, then pick them with one click on every subsequent run.
 - **Three commands** in the Command Palette and the editor context menu (group `Records`):
-  - `GMO: ساخت رکورد سیگنال` — create a new record. The flow walks through every `FIELD(0)`…`FIELD(10)` with the same QuickPick/InputBox UI and validation used by Run Strategy.
+  - `GMO: Create Signal Records` — create a new record. The flow walks through every `FIELD(0)`…`FIELD(11)` with the same QuickPick/InputBox UI and validation used by Run Strategy.
   - `GMO: ویرایش رکورد سیگنال` — pick a record, then re-prompt with the current values pre-filled as defaults.
   - `GMO: حذف رکورد سیگنال` — pick a record, confirm, delete.
 - **F5 choice step** — when you press F5 and at least one record is saved, a QuickPick asks:
@@ -180,7 +180,7 @@ Ctrl+N → Ctrl+S → my-first-strategy.gmo
 
 ### 2. Bootstrap with a Snippet
 
-Type `gmo-strategy` and press `Tab` to insert a full strategy template, including the standard `FIELD(0)` … `FIELD(10)` parameter set and one rule per signal.
+Type `gmo-strategy` and press `Tab` to insert a full strategy template, including the standard `FIELD(0)` … `FIELD(11)` parameter set and one rule per signal.
 
 ### 3. Log In
 
@@ -244,7 +244,7 @@ The `TOKEN` must be a 64-character hexadecimal string. The extension validates t
 
 ### Signal Fields (FIELD)
 
-Each signal record contains 11 fields:
+Each signal record contains 12 fields:
 
 | Index | Field | Type | Example |
 |---|---|---|---|
@@ -259,8 +259,9 @@ Each signal record contains 11 fields:
 | `8` | Signal trigger factor | Enum | `0` (threshold), `1` (early warning), `2` (price spike) |
 | `9` | Trader sentiment | Enum | `-3` to `3` (`-3`…`-1` sellers, `0` neutral, `1`…`3` buyers) |
 | `10` | Distance from pivot level | Number | `-10` to `10` (positive = above pivot, negative = below) |
+| `11` | DIFFRS1 — diff of pivot level 1 | Number | `0` (تفاضل سطح ۱ سطوح محوری) |
 
-> **Tip:** Use the `gmo-signal-record` snippet to insert the full standard set of fields in one go. The `gmo-strategy` snippet already includes all 11 fields in its `PARAMETERS:` block.
+> **Tip:** Use the `gmo-signal-record` snippet to insert the full standard set of fields in one go. The `gmo-strategy` snippet already includes all 12 fields in its `PARAMETERS:` block.
 
 ### Statistical Functions
 
@@ -332,9 +333,9 @@ Type the prefix and press `Tab`:
 
 | Snippet | Result |
 |---|---|
-| `gmo-strategy` | Complete strategy template with all 11 standard fields and one rule per signal |
+| `gmo-strategy` | Complete strategy template with all 12 standard fields and one rule per signal |
 | `gmo-strategy-token` | Token block template (NEW in 2.0.0) |
-| `gmo-signal-record` | Full standard signal field set (`SIGNAL`, `CONFIDENCE`, `DATETIME`, `PRICE`, `GmoML`, `MARKET`, `FACTOR`, `TRADERS`, `PIVOTPOINT`) |
+| `gmo-signal-record` | Full standard signal field set (`SIGNAL`, `CONFIDENCE`, `DATETIME`, `PRICE`, `GmoML`, `MARKET`, `FACTOR`, `TRADERS`, `PIVOTPOINT`, `DIFFRS1`) |
 
 ### Rules
 
@@ -377,6 +378,7 @@ One snippet per `FIELD(n)`:
 | `gmo-signal-field-factor` | `FIELD(8)` — trigger factor |
 | `gmo-signal-field-traders` | `FIELD(9)` — trader sentiment |
 | `gmo-signal-field-pivotpoint` | `FIELD(10)` — pivot level distance |
+| `gmo-signal-field-diffrs1` | `FIELD(11)` — diff of pivot level 1 (DIFFRS1) |
 
 > **Tip:** You can also press `Ctrl+Space` anywhere inside a `.gmo` file to open the IntelliSense completion list, which surfaces all of the above (and more) filtered to the current context.
 

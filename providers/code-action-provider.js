@@ -12,10 +12,12 @@
 //     - undefined-param → تعریف خودکار در PARAMETERS
 //     - duplicate-param → حذف خط تکراری
 //     - empty-param-expr → افزودن FIELD(0) به‌عنوان مقدار پیش‌فرض
+//     - orphan-line → حذف خط ناشناخته
 //   قوانین:
 //     - missing-g → افزودن G به مقدار
 //     - missing-arrow → درج -> در محل مناسب
 //     - invalid-last-datetime → افزودن واحد H (پیش‌فرض)
+//     - duplicate-source → ادغام منابع تکراری با جمع مقادیر  ← جدید در 2.3.1
 //     - unknown-function → (بدون Quick Fix — نیاز به دانش دامنه)
 //
 // همچنین Code Actions سفارشی (بدون Diagnostic):
@@ -28,6 +30,7 @@
 const vscode = require('vscode');
 const parser = require('../parser');
 const C = require('../codes');
+const { parseActionArgs, mergeActionArgs } = require('../action-args');
 
 // ------------------------------------------------------------
 // کمک‌تابع: Range روی یک خط کامل
@@ -311,6 +314,46 @@ function registerCodeActionProvider(context) {
           }
 
           // ----------------------------------------------------
+          // orphan-line → حذف خط ناشناخته
+          // ----------------------------------------------------
+          if (code === C.CODE_ORPHAN_LINE) {
+            const line = diag.range.start.line;
+            const lineCount = document.lineCount;
+
+            if (line >= 0 && line < lineCount) {
+              const edit = new vscode.WorkspaceEdit();
+              // حذف کل خط به‌علاوه‌ی newline بعد از آن.
+              // اگر خط آخر است، newline قبلی را هم حذف می‌کنیم.
+              if (line + 1 < lineCount) {
+                const nextLineStart = new vscode.Position(line + 1, 0);
+                edit.delete(document.uri, new vscode.Range(
+                  new vscode.Position(line, 0),
+                  nextLineStart
+                ));
+              } else {
+                // خط آخر: حذف از ابتدای خط قبلی تا انتهای خط فعلی
+                const startLine = Math.max(0, line - 1);
+                const startLineEnd = document.lineAt(startLine).range.end;
+                const lastLineEnd = document.lineAt(line).range.end;
+                edit.delete(document.uri, new vscode.Range(
+                  startLineEnd,
+                  lastLineEnd
+                ));
+              }
+
+              actions.push(
+                mkAction(
+                  'حذف خط ناشناخته',
+                  vscode.CodeActionKind.QuickFix,
+                  diag,
+                  edit,
+                  true
+                )
+              );
+            }
+          }
+
+          // ----------------------------------------------------
           // missing-g → افزودن G به مقدار
           // ----------------------------------------------------
           if (code === C.CODE_MISSING_G) {
@@ -429,6 +472,63 @@ function registerCodeActionProvider(context) {
               );
             }
           }
+
+          // ----------------------------------------------------
+          // duplicate-source → ادغام منابع تکراری با جمع مقادیر
+          // ----------------------------------------------------
+          // مثال:
+          //   BUY(GREEN:1G,GREEN:1G)        → BUY(GREEN:2G)
+          //   SELL(BLUE:1G,BLUE:1G)         → SELL(BLUE:2G)
+          //   BUY(GREEN:1G,BLUE:2G,GREEN:3G) → BUY(GREEN:4G,BLUE:2G)
+          //
+          // diagnostic.range روی کل فراخوانی BUY(...) / SELL(...) است،
+          // پس کل آن را با نسخهٔ ادغام‌شده جایگزین می‌کنیم.
+          //
+          // نکات:
+          //   - مقایسه source به‌صورت case-insensitive است؛ casing اولین
+          //     وقوع در خروجی حفظ می‌شود.
+          //   - آرگومان‌های بدون source (بدون «:» یا با چند «:») به‌صورت
+          //     raw در جایگاه خود باقی می‌مانند تا Quick Fixهای دیگر
+          //     (missing-g، invalid-action-args) روی آن‌ها اعمال شوند.
+          //   - اگر value یک آرگومان فاقد بخش عددی باشد (مثلاً «G» یا
+          //     «abc»)، عدد ۰ برای آن فرض می‌شود.
+          //   - همیشه «G» به انتهای مقدار ادغام‌شده افزوده می‌شود، حتی
+          //     اگر آرگومان‌های اصلی فاقد G بودند (این به طور ضمنی خطای
+          //     missing-g را نیز برای آن source اصلاح می‌کند).
+          if (code === C.CODE_DUPLICATE_SOURCE) {
+            const callText = document.getText(diag.range);
+
+            // تجزیهٔ مجدد فراخوانی: ACTION(args)
+            // prefix شامل «ACTION (» و suffix شامل «)» است.
+            const callMatch = /^([A-Za-z]+\s*\()([^]*)(\))$/i.exec(callText);
+            if (callMatch) {
+              const prefix = callMatch[1];
+              const argsText = callMatch[2];
+              const suffix = callMatch[3];
+
+              const parsedArgs = parseActionArgs(argsText);
+              const { parts, duplicateSources } = mergeActionArgs(parsedArgs);
+
+              if (duplicateSources.length > 0) {
+                const newText = prefix + parts.join(',') + suffix;
+
+                const edit = new vscode.WorkspaceEdit();
+                edit.replace(document.uri, diag.range, newText);
+
+                // توضیح کوتاه از ادغام در عنوان Quick Fix
+                const dupList = duplicateSources.join('، ');
+                actions.push(
+                  mkAction(
+                    'ادغام منابع تکراری با جمع مقادیر (' + dupList + ')',
+                    vscode.CodeActionKind.QuickFix,
+                    diag,
+                    edit,
+                    true
+                  )
+                );
+              }
+            }
+          }
         }
 
         // ======================================================
@@ -506,7 +606,8 @@ function registerCodeActionProvider(context) {
             '  MARKET     = FIELD(7)\n' +
             '  FACTOR     = FIELD(8)\n' +
             '  TRADERS    = FIELD(9)\n' +
-            '  PIVOTPOINT = FIELD(10)\n';
+            '  PIVOTPOINT = FIELD(10)\n' +
+            '  DIFFRS1    = FIELD(11)\n';
 
           if (paramsSection) {
             edit.insert(
